@@ -1,11 +1,11 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 08: Pigment Shifting
+ * Chameleon Plainsphere — Phase 09: Pigment Swapping
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
- * Supports rotating the planisphere (A/D or Left/Right), selecting nodes by
- * click, and cycling the selected node's pigment forward/backward via W/S,
- * Up/Down arrows, mouse wheel, or the pigment-shift buttons.
+ * Supports planisphere rotation (A/D or arrows), node selection by click,
+ * pigment shifting (W/S, Up/Down, buttons, wheel), and drag-and-drop pigment
+ * swapping between any two nodes without altering other node properties.
  */
 
 const ACCENTS = {
@@ -518,6 +518,7 @@ const CONFIG = {
   maxShootingStars: 2,
   shootingStarInterval: [3.8, 8.2],
   fpsSampleWindow: 0.45, // seconds between UI FPS readout updates
+  dragThresholdPx: 7, // pointer travel required before click becomes drag-swap
   colors: {
     skyTop: "#0c1233",
     skyMid: "#080c23",
@@ -568,6 +569,18 @@ const gameState = {
     btnLeft: false,
     btnRight: false,
   },
+  drag: {
+    pointerId: null,
+    active: false,
+    sourceNode: null,
+    targetNode: null,
+    startX: 0,
+    startY: 0,
+    x: 0,
+    y: 0,
+    suppressNextClick: false,
+  },
+  swapEffects: [],
 };
 
 const dom = {
@@ -920,9 +933,137 @@ function selectNode(node) {
   updateSelectionUI(node);
 }
 
+/**
+ * Swaps ONLY the pigment property between two distinct PigmentNode instances,
+ * leaving position, ring, angle, scale, label, and selection state intact.
+ */
+function swapNodePigments(nodeA, nodeB) {
+  if (!nodeA || !nodeB || nodeA === nodeB) return false;
+
+  const pigmentA = nodeA.pigment;
+  const pigmentB = nodeB.pigment;
+
+  nodeA.setPigment(pigmentB);
+  nodeB.setPigment(pigmentA);
+
+  if (pigmentA !== pigmentB) {
+    gameState.moves += 1;
+    updateMovesUI();
+  }
+
+  // Trigger dual swap confirmation rings and crossover light arc
+  if (!gameState.paused) {
+    gameState.swapEffects.push({
+      nodeA,
+      nodeB,
+      rgbA: nodeA.pigmentData.rgb,
+      rgbB: nodeB.pigmentData.rgb,
+      hexA: nodeA.pigmentData.hex,
+      hexB: nodeB.pigmentData.hex,
+      life: 1,
+    });
+  }
+
+  const selectedNode = getSelectedNode();
+  if (selectedNode) {
+    updateSelectionUI(selectedNode);
+  }
+
+  if (pigmentA !== pigmentB) {
+    setStatus(`Swapped ${PIGMENTS[pigmentA].name} ⇄ ${PIGMENTS[pigmentB].name}`);
+  } else {
+    setStatus(`Matching ${PIGMENTS[pigmentA].name} pigments`);
+  }
+
+  renderFrame();
+  return true;
+}
+
+function resetDragState() {
+  const { drag } = gameState;
+  if (drag.pointerId !== null && dom.canvas && typeof dom.canvas.releasePointerCapture === "function") {
+    try {
+      if (dom.canvas.hasPointerCapture(drag.pointerId)) {
+        dom.canvas.releasePointerCapture(drag.pointerId);
+      }
+    } catch (_) {
+      // Ignore release errors if pointer was already released
+    }
+  }
+  drag.pointerId = null;
+  drag.active = false;
+  drag.sourceNode = null;
+  drag.targetNode = null;
+  drag.startX = 0;
+  drag.startY = 0;
+  drag.x = 0;
+  drag.y = 0;
+}
+
+function handleCanvasPointerDown(event) {
+  if (event.button !== 0 && event.pointerType === "mouse") return;
+  const pt = getCanvasPointerPosition(event);
+  if (!pt) return;
+
+  const hit = findNodeAtPoint(pt.x, pt.y);
+  if (!hit) return;
+
+  const { drag } = gameState;
+  drag.pointerId = event.pointerId;
+  drag.active = false;
+  drag.sourceNode = hit;
+  drag.targetNode = null;
+  drag.startX = pt.x;
+  drag.startY = pt.y;
+  drag.x = pt.x;
+  drag.y = pt.y;
+  drag.suppressNextClick = false;
+
+  if (dom.canvas && typeof dom.canvas.setPointerCapture === "function") {
+    try {
+      dom.canvas.setPointerCapture(event.pointerId);
+    } catch (_) {
+      // Ignore capture errors on synthetic pointers
+    }
+  }
+}
+
 function handleCanvasPointerMove(event) {
   const pt = getCanvasPointerPosition(event);
   if (!pt) return;
+
+  const { drag } = gameState;
+
+  // Handle active candidate or live drag-and-drop swap gesture
+  if (drag.sourceNode && (drag.pointerId === null || drag.pointerId === event.pointerId)) {
+    drag.x = pt.x;
+    drag.y = pt.y;
+
+    if (!drag.active) {
+      const dist = Math.hypot(pt.x - drag.startX, pt.y - drag.startY);
+      if (dist >= CONFIG.dragThresholdPx) {
+        drag.active = true;
+        setStatus(`Drag ${drag.sourceNode.pigmentData.name} onto another node`);
+      }
+    }
+
+    if (drag.active) {
+      const candidate = findNodeAtPoint(pt.x, pt.y);
+      drag.targetNode = candidate && candidate !== drag.sourceNode ? candidate : null;
+
+      if (dom.canvas) {
+        dom.canvas.style.cursor = "grabbing";
+      }
+
+      const { nodes } = gameState.planisphere;
+      for (let i = 0; i < nodes.length; i++) {
+        nodes[i].setHovered(nodes[i] === drag.targetNode);
+      }
+
+      renderFrame();
+      return;
+    }
+  }
 
   const hit = findNodeAtPoint(pt.x, pt.y);
   let changed = false;
@@ -937,7 +1078,7 @@ function handleCanvasPointerMove(event) {
   }
 
   if (dom.canvas) {
-    dom.canvas.style.cursor = hit ? "pointer" : "default";
+    dom.canvas.style.cursor = hit ? "grab" : "default";
   }
 
   if (changed && gameState.paused) {
@@ -945,7 +1086,58 @@ function handleCanvasPointerMove(event) {
   }
 }
 
+function handleCanvasPointerUp(event) {
+  const { drag } = gameState;
+  if (!drag.sourceNode) return;
+  if (drag.pointerId !== null && drag.pointerId !== event.pointerId) return;
+
+  const wasDragging = drag.active;
+  const sourceNode = drag.sourceNode;
+  let targetNode = drag.targetNode;
+
+  if (wasDragging) {
+    const pt = getCanvasPointerPosition(event);
+    if (pt) {
+      const dropHit = findNodeAtPoint(pt.x, pt.y);
+      targetNode = dropHit && dropHit !== sourceNode ? dropHit : null;
+    }
+    drag.suppressNextClick = true;
+    window.setTimeout(() => {
+      gameState.drag.suppressNextClick = false;
+    }, 0);
+  }
+
+  resetDragState();
+
+  if (wasDragging) {
+    if (targetNode) {
+      swapNodePigments(sourceNode, targetNode);
+    } else {
+      setStatus("Swap cancelled");
+      renderFrame();
+    }
+    if (dom.canvas) {
+      const pt = getCanvasPointerPosition(event);
+      dom.canvas.style.cursor = pt && findNodeAtPoint(pt.x, pt.y) ? "grab" : "default";
+    }
+  }
+}
+
+function handleCanvasPointerCancel() {
+  const wasDragging = gameState.drag.active;
+  resetDragState();
+  if (dom.canvas) {
+    dom.canvas.style.cursor = "default";
+  }
+  if (wasDragging) {
+    setStatus("Swap cancelled");
+    renderFrame();
+  }
+}
+
 function handleCanvasPointerLeave() {
+  if (gameState.drag.active) return;
+
   let changed = false;
   const { nodes } = gameState.planisphere;
   for (let i = 0; i < nodes.length; i++) {
@@ -963,6 +1155,11 @@ function handleCanvasPointerLeave() {
 }
 
 function handleCanvasClick(event) {
+  if (gameState.drag.suppressNextClick) {
+    gameState.drag.suppressNextClick = false;
+    return;
+  }
+
   const pt = getCanvasPointerPosition(event);
   if (!pt) return;
 
@@ -1102,6 +1299,14 @@ function updateSimulation(dt) {
   }
   if (gameState.planisphere.selectionPulse > 0) {
     gameState.planisphere.selectionPulse = Math.max(0, gameState.planisphere.selectionPulse - dt * 1.85);
+  }
+
+  // Decay active pigment-swap visual effects
+  for (let i = gameState.swapEffects.length - 1; i >= 0; i--) {
+    gameState.swapEffects[i].life -= dt * 1.7;
+    if (gameState.swapEffects[i].life <= 0) {
+      gameState.swapEffects.splice(i, 1);
+    }
   }
 }
 
@@ -1890,6 +2095,144 @@ function drawVignette(ctx, width, height) {
   ctx.fillRect(0, 0, width, height);
 }
 
+function drawSwapEffects(ctx) {
+  for (let i = 0; i < gameState.swapEffects.length; i++) {
+    const fx = gameState.swapEffects[i];
+    const progress = 1 - fx.life;
+    const alpha = Math.max(0, fx.life);
+    const { nodeA, nodeB } = fx;
+
+    ctx.save();
+    // Dual-gradient energy bridge confirming the swap between the two nodes
+    const grad = ctx.createLinearGradient(nodeA.x, nodeA.y, nodeB.x, nodeB.y);
+    grad.addColorStop(0, `rgba(${fx.rgbA}, ${(alpha * 0.85).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${fx.rgbB}, ${(alpha * 0.85).toFixed(3)})`);
+
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 3.2 * alpha;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(nodeA.x, nodeA.y);
+    ctx.lineTo(nodeB.x, nodeB.y);
+    ctx.stroke();
+
+    // Expanding confirmation rings on both swapped nodes
+    const ringRadiusA = nodeA.radius + 6 + progress * 26;
+    const ringRadiusB = nodeB.radius + 6 + progress * 26;
+
+    ctx.lineWidth = 2.2 * alpha;
+    ctx.strokeStyle = `rgba(${fx.rgbA}, ${(alpha * 0.82).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(nodeA.x, nodeA.y, ringRadiusA, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(${fx.rgbB}, ${(alpha * 0.82).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(nodeB.x, nodeB.y, ringRadiusB, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawDragOverlay(ctx, time) {
+  const { drag } = gameState;
+  if (!drag.active || !drag.sourceNode) return;
+
+  const src = drag.sourceNode;
+  const tgt = drag.targetNode;
+  const srcPigment = src.pigmentData;
+  const endX = tgt ? tgt.x : drag.x;
+  const endY = tgt ? tgt.y : drag.y;
+
+  ctx.save();
+
+  // Source anchor ring showing where the dragged pigment originated
+  ctx.save();
+  ctx.translate(src.x, src.y);
+  ctx.rotate(-time * 1.8);
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = `rgba(${srcPigment.rgb}, 0.82)`;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(0, 0, src.radius + 8, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Highlight valid drop target node with crisp pulsing double ring
+  if (tgt) {
+    const tgtPigment = tgt.pigmentData;
+    ctx.save();
+    ctx.translate(tgt.x, tgt.y);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.shadowColor = srcPigment.hex;
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(0, 0, tgt.radius + 10, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = `rgba(${tgtPigment.rgb}, 0.9)`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, tgt.radius + 15, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Soft curved ribbon from source node to pointer/target
+  const midX = (src.x + endX) * 0.5;
+  const midY = (src.y + endY) * 0.5 - 24;
+  const arcGrad = ctx.createLinearGradient(src.x, src.y, endX, endY);
+  arcGrad.addColorStop(0, `rgba(${srcPigment.rgb}, 0.45)`);
+  arcGrad.addColorStop(1, tgt ? tgt.pigmentData.hex : srcPigment.hex);
+
+  ctx.strokeStyle = arcGrad;
+  ctx.lineWidth = tgt ? 3.2 : 2.2;
+  ctx.lineCap = "round";
+  ctx.setLineDash(tgt ? [] : [6, 6]);
+  ctx.beginPath();
+  ctx.moveTo(src.x, src.y);
+  ctx.quadraticCurveTo(midX, midY, endX, endY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Floating translucent pigment orb under pointer cursor
+  const r = Math.max(9, src.radius * 0.95);
+  const orbFill = ctx.createRadialGradient(
+    drag.x - r * 0.3,
+    drag.y - r * 0.32,
+    r * 0.1,
+    drag.x,
+    drag.y,
+    r
+  );
+  orbFill.addColorStop(0, srcPigment.light);
+  orbFill.addColorStop(0.45, srcPigment.hex);
+  orbFill.addColorStop(1, srcPigment.dark);
+
+  ctx.globalAlpha = 0.9;
+  ctx.shadowColor = srcPigment.hex;
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = orbFill;
+  ctx.beginPath();
+  ctx.arc(drag.x, drag.y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(drag.x, drag.y);
+  drawPigmentSymbol(ctx, srcPigment.symbol, r * 0.5);
+  ctx.restore();
+
+  ctx.restore();
+}
+
 const RENDER_LAYERS = [
   (ctx, state, accent) => drawSkyBackdrop(ctx, state.width, state.height, accent, state.time),
   (ctx, state) => drawStarfield(ctx, state.time),
@@ -1903,6 +2246,8 @@ const RENDER_LAYERS = [
   (ctx) => drawShootingStars(ctx),
   (ctx, state, accent) => drawResetRipple(ctx, state.width, state.height, accent),
   (ctx, state, accent) => drawPlanisphere(ctx, state.width, state.height, accent, state.time),
+  (ctx) => drawSwapEffects(ctx),
+  (ctx, state) => drawDragOverlay(ctx, state.time),
   (ctx, state) => drawVignette(ctx, state.width, state.height),
 ];
 
@@ -2045,6 +2390,8 @@ function resetView() {
   gameState.planisphere.selectedNodeId = null;
   gameState.planisphere.selectionPulse = 0;
   gameState.moves = 0;
+  gameState.swapEffects = [];
+  resetDragState();
   clearRotationInputs();
   resolvePlanisphereNodes(gameState.width, gameState.height);
   updateMovesUI();
@@ -2164,12 +2511,18 @@ function bindHoldRotateButton(button, inputKey, dir) {
 
 function bindEvents() {
   window.addEventListener("resize", resizeCanvas);
-  window.addEventListener("blur", clearRotationInputs);
+  window.addEventListener("blur", () => {
+    clearRotationInputs();
+    handleCanvasPointerCancel();
+  });
   window.addEventListener("keydown", handleKeyDown);
   window.addEventListener("keyup", handleKeyUp);
 
   if (dom.canvas) {
+    dom.canvas.addEventListener("pointerdown", handleCanvasPointerDown);
     dom.canvas.addEventListener("pointermove", handleCanvasPointerMove);
+    dom.canvas.addEventListener("pointerup", handleCanvasPointerUp);
+    dom.canvas.addEventListener("pointercancel", handleCanvasPointerCancel);
     dom.canvas.addEventListener("pointerleave", handleCanvasPointerLeave);
     dom.canvas.addEventListener("click", handleCanvasClick);
     dom.canvas.addEventListener(
