@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 14: Hidden Constellation
+ * Chameleon Plainsphere — Phase 15: Portal & Countdown Mechanism
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
  * Features target constellation blueprints displayed beside the planisphere
  * with live ring-angle alignment checking alongside rotation, selection,
@@ -659,6 +659,9 @@ const gameState = {
   moves: 0,
   energy: TARGET_CONSTELLATIONS[0].maxEnergy || CONFIG.maxEnergy,
   timerRemaining: TARGET_CONSTELLATIONS[0].timeLimitSeconds || CONFIG.levelDurationSeconds,
+  timerExpired: false,
+  portalUnlocked: false,
+  campaignComplete: false,
   energyExhausted: false,
   holdRotationAccum: 0,
   targetIndex: 0,
@@ -716,6 +719,11 @@ const dom = {
   energyBarFill: null,
   energyOverlay: null,
   btnRechargeReset: null,
+  timeoutOverlay: null,
+  btnTimeoutReset: null,
+  portalOverlay: null,
+  portalOverlayMessage: null,
+  btnEnterPortal: null,
   hudLevel: null,
   hudSectorName: null,
   targetCanvas: null,
@@ -994,6 +1002,9 @@ function renderTargetPanel() {
   const {
     target, results, matchedCount, incorrectCount, missingCount, total, complete
   } = evaluateTargetMatches();
+  if (complete) {
+    unlockPortal();
+  }
 
   if (dom.targetName) {
     dom.targetName.textContent = target.name;
@@ -1176,8 +1187,12 @@ function cycleTargetPattern(direction) {
   gameState.energy = getCurrentLevelEnergy();
   gameState.energyExhausted = false;
   gameState.timerRemaining = getCurrentLevelDuration();
+  gameState.timerExpired = false;
+  gameState.portalUnlocked = false;
+  gameState.campaignComplete = false;
   updateTimerUI();
   updateEnergyUI();
+  updatePortalUI();
   updateSelectionUI(null);
   clearConfirmationFeedback();
   renderFrame();
@@ -1299,10 +1314,14 @@ function updateSelectionUI(node) {
     dom.btnClearSelection.hidden = !node;
   }
   if (dom.btnShiftPrev) {
-    dom.btnShiftPrev.disabled = !node || gameState.energyExhausted;
+    dom.btnShiftPrev.disabled =
+      !node || gameState.energyExhausted || gameState.timerExpired ||
+      gameState.portalUnlocked || gameState.campaignComplete;
   }
   if (dom.btnShiftNext) {
-    dom.btnShiftNext.disabled = !node || gameState.energyExhausted;
+    dom.btnShiftNext.disabled =
+      !node || gameState.energyExhausted || gameState.timerExpired ||
+      gameState.portalUnlocked || gameState.campaignComplete;
   }
 }
 
@@ -1329,6 +1348,67 @@ function updateTimerUI() {
   dom.hudTimer.classList.toggle("is-low", remaining <= 30);
 }
 
+function updatePortalUI() {
+  const nextTarget = TARGET_CONSTELLATIONS[gameState.targetIndex + 1];
+  if (dom.portalOverlay) {
+    dom.portalOverlay.hidden = !gameState.portalUnlocked;
+  }
+  if (dom.portalOverlayMessage) {
+    dom.portalOverlayMessage.textContent = nextTarget
+      ? `All required matches are aligned. Press Space to enter ${nextTarget.name}.`
+      : "All required matches are aligned. Press Space to complete the journey.";
+  }
+  if (dom.timeoutOverlay) {
+    dom.timeoutOverlay.hidden = !gameState.timerExpired;
+  }
+  const locked = gameState.portalUnlocked || gameState.timerExpired || gameState.campaignComplete;
+  if (dom.btnTargetPrev) dom.btnTargetPrev.disabled = locked;
+  if (dom.btnTargetNext) dom.btnTargetNext.disabled = locked;
+  if (dom.btnPause) dom.btnPause.disabled = gameState.timerExpired || gameState.campaignComplete;
+}
+
+function unlockPortal() {
+  if (gameState.portalUnlocked || gameState.timerExpired || gameState.campaignComplete) return;
+  gameState.portalUnlocked = true;
+  clearRotationInputs();
+  resetDragState();
+  updatePortalUI();
+  updateEnergyUI();
+  setConfirmationFeedback("Portal unlocked — press Space to enter", "success");
+  setStatus("Portal Unlocked");
+}
+
+function expireLevel() {
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) return;
+  gameState.timerRemaining = 0;
+  gameState.timerExpired = true;
+  clearRotationInputs();
+  resetDragState();
+  updateTimerUI();
+  updateEnergyUI();
+  updatePortalUI();
+  setConfirmationFeedback("Time expired — restart this sector to try again", "incorrect");
+  setStatus("Time Expired");
+}
+
+function updateCountdown(elapsedSeconds) {
+  if (
+    gameState.paused ||
+    gameState.timerExpired ||
+    gameState.portalUnlocked ||
+    gameState.campaignComplete ||
+    gameState.timerRemaining <= 0
+  ) {
+    return;
+  }
+
+  gameState.timerRemaining = Math.max(0, gameState.timerRemaining - elapsedSeconds);
+  updateTimerUI();
+  if (gameState.timerRemaining === 0) {
+    expireLevel();
+  }
+}
+
 function setConfirmationFeedback(message, result) {
   if (!dom.confirmationFeedback) return;
   dom.confirmationFeedback.textContent = message;
@@ -1341,10 +1421,15 @@ function clearConfirmationFeedback() {
 }
 
 function confirmTarget() {
-  const { complete, target } = evaluateTargetMatches();
+  if (gameState.paused || gameState.timerExpired || gameState.campaignComplete) return;
+  if (gameState.portalUnlocked) {
+    enterPortal();
+    return;
+  }
+
+  const { complete } = evaluateTargetMatches();
   if (complete) {
-    setConfirmationFeedback(`${target.name} confirmed!`, "success");
-    setStatus("Constellation Confirmed");
+    unlockPortal();
     return;
   }
 
@@ -1354,11 +1439,28 @@ function confirmTarget() {
   setStatus("Incorrect Confirmation · -10");
 }
 
+function enterPortal() {
+  if (!gameState.portalUnlocked || gameState.paused || gameState.timerExpired) return;
+  if (gameState.targetIndex < TARGET_CONSTELLATIONS.length - 1) {
+    cycleTargetPattern(1);
+    return;
+  }
+
+  gameState.portalUnlocked = false;
+  gameState.campaignComplete = true;
+  updatePortalUI();
+  updateEnergyUI();
+  setConfirmationFeedback("All sectors complete!", "success");
+  setStatus("All Sectors Complete");
+}
+
 function updateEnergyUI() {
   const { energy, energyExhausted } = gameState;
   const max = getCurrentLevelEnergy();
   const pct = Math.max(0, Math.min(100, (energy / max) * 100));
   const level = pct <= 20 ? "low" : pct <= 40 ? "warn" : "high";
+  const controlsLocked =
+    gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete;
 
   if (dom.hudEnergy) {
     dom.hudEnergy.textContent = `${energy} / ${max}`;
@@ -1374,17 +1476,17 @@ function updateEnergyUI() {
     dom.energyBarFill.style.width = `${pct}%`;
   }
   if (dom.energyOverlay) {
-    dom.energyOverlay.hidden = !energyExhausted;
+    dom.energyOverlay.hidden = !energyExhausted || controlsLocked;
   }
 
   document.body.classList.toggle("is-exhausted", energyExhausted);
 
-  if (dom.btnRotateCCW) dom.btnRotateCCW.disabled = energyExhausted;
-  if (dom.btnRotateCW) dom.btnRotateCW.disabled = energyExhausted;
+  if (dom.btnRotateCCW) dom.btnRotateCCW.disabled = energyExhausted || controlsLocked;
+  if (dom.btnRotateCW) dom.btnRotateCW.disabled = energyExhausted || controlsLocked;
 
   const selected = getSelectedNode();
-  if (dom.btnShiftPrev) dom.btnShiftPrev.disabled = !selected || energyExhausted;
-  if (dom.btnShiftNext) dom.btnShiftNext.disabled = !selected || energyExhausted;
+  if (dom.btnShiftPrev) dom.btnShiftPrev.disabled = !selected || energyExhausted || controlsLocked;
+  if (dom.btnShiftNext) dom.btnShiftNext.disabled = !selected || energyExhausted || controlsLocked;
 }
 
 function handleEnergyExhausted() {
@@ -1398,6 +1500,9 @@ function handleEnergyExhausted() {
 }
 
 function hasAvailableEnergy(amount = 1) {
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) {
+    return false;
+  }
   if (gameState.energyExhausted || gameState.energy < amount) {
     handleEnergyExhausted();
     return false;
@@ -1426,6 +1531,7 @@ function consumeEnergy(amount = 1) {
  * through the high-contrast PIGMENT_KEYS wheel, updating HUD and canvas state.
  */
 function cycleSelectedPigment(direction) {
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) return false;
   const node = getSelectedNode();
   if (!node) {
     setStatus("Select a node first");
@@ -1480,6 +1586,9 @@ function selectNode(node) {
  * leaving position, ring, angle, scale, label, and selection state intact.
  */
 function swapNodePigments(nodeA, nodeB) {
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) {
+    return false;
+  }
   if (!nodeA || !nodeB || nodeA === nodeB) return false;
 
   const pigmentA = nodeA.pigment;
@@ -1550,6 +1659,7 @@ function resetDragState() {
 }
 
 function handleCanvasPointerDown(event) {
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) return;
   if (event.button !== 0 && event.pointerType === "mouse") return;
   const pt = getCanvasPointerPosition(event);
   if (!pt) return;
@@ -1709,6 +1819,7 @@ function handleCanvasPointerLeave() {
 }
 
 function handleCanvasClick(event) {
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) return;
   if (gameState.drag.suppressNextClick) {
     gameState.drag.suppressNextClick = false;
     return;
@@ -1791,17 +1902,15 @@ function clearRotationInputs() {
 }
 
 function updateSimulation(dt) {
-  if (gameState.timerRemaining > 0) {
-    gameState.timerRemaining = Math.max(0, gameState.timerRemaining - dt);
-    updateTimerUI();
-    if (gameState.timerRemaining === 0) {
-      setStatus("Time Expired");
-    }
-  }
-
   // Smooth continuous player rotation spends 1 energy per 45 deg crossed
   const rotDir = getActiveRotationDirection();
-  if (rotDir !== 0 && !gameState.energyExhausted) {
+  if (
+    rotDir !== 0 &&
+    !gameState.energyExhausted &&
+    !gameState.timerExpired &&
+    !gameState.portalUnlocked &&
+    !gameState.campaignComplete
+  ) {
     const delta = rotDir * PLANISPHERE_CONFIG.manualRotateSpeed * dt;
     gameState.holdRotationAccum += Math.abs(delta);
     applyPlanisphereRotation(delta);
@@ -2877,6 +2986,7 @@ function renderLoop(timestamp) {
   const dt = Math.min(Math.max(rawDt, 0), CONFIG.maxDeltaTime);
   gameState.lastTimestamp = timestamp;
 
+  updateCountdown(rawDt);
   updateSimulation(dt);
   renderFrame();
 
@@ -2924,6 +3034,7 @@ function toggleGuides() {
 }
 
 function togglePause() {
+  if (gameState.timerExpired || gameState.campaignComplete) return;
   gameState.paused = !gameState.paused;
   document.body.classList.toggle("is-paused", gameState.paused);
 
@@ -2938,11 +3049,13 @@ function togglePause() {
   }
 
   if (gameState.paused) {
+    clearRotationInputs();
+    handleCanvasPointerCancel();
     stopLoop();
     setStatus("Orbit Paused");
     renderFrame();
   } else {
-    setStatus("Rendering Active");
+    setStatus(gameState.portalUnlocked ? "Portal Unlocked" : "Rendering Active");
     gameState.lastTimestamp = 0;
     gameState.fpsAccumTime = 0;
     gameState.fpsFrames = 0;
@@ -2966,6 +3079,9 @@ function resetView() {
   gameState.moves = 0;
   gameState.energy = getCurrentLevelEnergy();
   gameState.timerRemaining = getCurrentLevelDuration();
+  gameState.timerExpired = false;
+  gameState.portalUnlocked = false;
+  gameState.campaignComplete = false;
   gameState.energyExhausted = false;
   gameState.holdRotationAccum = 0;
   gameState.swapEffects = [];
@@ -2976,6 +3092,7 @@ function resetView() {
   updateScoreUI();
   updateTimerUI();
   updateEnergyUI();
+  updatePortalUI();
   clearConfirmationFeedback();
   updateSelectionUI(null);
   updateRotationUI();
@@ -3000,6 +3117,7 @@ function handleKeyDown(event) {
 
   const key = event.key;
   if (event.code === "Space" || key === " ") {
+    if (event.target.closest && event.target.closest("button")) return;
     event.preventDefault();
     if (!event.repeat) confirmTarget();
     return;
@@ -3053,8 +3171,10 @@ function handleKeyDown(event) {
   }
 
   if (!gameState.energyExhausted) {
-    if (isLeft) gameState.input.keyLeft = true;
-    if (isRight) gameState.input.keyRight = true;
+    if (!gameState.timerExpired && !gameState.portalUnlocked && !gameState.campaignComplete) {
+      if (isLeft) gameState.input.keyLeft = true;
+      if (isRight) gameState.input.keyRight = true;
+    }
   }
   updateRotationUI();
 }
@@ -3150,6 +3270,7 @@ function bindEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       clearRotationInputs();
+      handleCanvasPointerCancel();
       stopLoop();
     } else if (gameState.running && !gameState.paused) {
       gameState.lastTimestamp = 0;
@@ -3183,6 +3304,12 @@ function bindEvents() {
   }
   if (dom.btnRechargeReset) {
     dom.btnRechargeReset.addEventListener("click", resetView);
+  }
+  if (dom.btnTimeoutReset) {
+    dom.btnTimeoutReset.addEventListener("click", resetView);
+  }
+  if (dom.btnEnterPortal) {
+    dom.btnEnterPortal.addEventListener("click", enterPortal);
   }
   if (dom.btnShiftPrev) {
     dom.btnShiftPrev.addEventListener("click", () => cycleSelectedPigment(-1));
@@ -3222,6 +3349,11 @@ function init() {
   dom.energyBarFill = document.getElementById("energyBarFill");
   dom.energyOverlay = document.getElementById("energyOverlay");
   dom.btnRechargeReset = document.getElementById("btnRechargeReset");
+  dom.timeoutOverlay = document.getElementById("timeoutOverlay");
+  dom.btnTimeoutReset = document.getElementById("btnTimeoutReset");
+  dom.portalOverlay = document.getElementById("portalOverlay");
+  dom.portalOverlayMessage = document.getElementById("portalOverlayMessage");
+  dom.btnEnterPortal = document.getElementById("btnEnterPortal");
   dom.hudLevel = document.getElementById("hudLevel");
   dom.hudSectorName = document.getElementById("hudSectorName");
   dom.targetCanvas = document.getElementById("targetCanvas");
@@ -3268,6 +3400,7 @@ function init() {
   updateTimerUI();
   updateMovesUI();
   updateEnergyUI();
+  updatePortalUI();
   updateSelectionUI(null);
   updateRotationUI();
   setStatus("Rendering Active");

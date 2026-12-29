@@ -152,6 +152,24 @@
                 <button type="button" class="overlay-cta" id="btnRechargeReset">Recharge &amp; Reset</button>
               </div>
             </div>
+
+            <div class="energy-overlay portal-overlay" id="portalOverlay" role="status" aria-live="polite" hidden>
+              <div class="energy-overlay-card">
+                <span class="energy-overlay-glyph" aria-hidden="true">&#10022;</span>
+                <h2>Portal Unlocked</h2>
+                <p id="portalOverlayMessage">All required matches are aligned. Press Space to enter.</p>
+                <button type="button" class="overlay-cta" id="btnEnterPortal">Enter Portal (Space)</button>
+              </div>
+            </div>
+
+            <div class="energy-overlay timeout-overlay" id="timeoutOverlay" role="alertdialog" aria-modal="false" aria-labelledby="timeoutOverlayTitle" hidden>
+              <div class="energy-overlay-card">
+                <span class="energy-overlay-glyph" aria-hidden="true">&#8987;</span>
+                <h2 id="timeoutOverlayTitle">Time Expired</h2>
+                <p>The countdown reached zero. Restart this sector to try again.</p>
+                <button type="button" class="overlay-cta" id="btnTimeoutReset">Retry Sector</button>
+              </div>
+            </div>
           </div>
 
           <!-- Target Constellation Panel -->
@@ -249,7 +267,7 @@
 
     <!-- Footer Status Strip -->
     <footer class="hud-footer">
-      <span class="footer-phase">Phase 14 &middot; Hidden Constellation</span>
+      <span class="footer-phase">Phase 15 &middot; Portal &amp; Countdown Mechanism</span>
       <span class="footer-metrics">
         <span class="footer-fps" id="fpsReadout">-- FPS</span>
         <span class="footer-sep" aria-hidden="true">&middot;</span>
