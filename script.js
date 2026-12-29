@@ -640,6 +640,8 @@ const CONFIG = {
   maxEnergy: 20, // energy points available for patterns without a level override
   levelDurationSeconds: 120,
   tideReversalSeconds: 12,
+  predatorMatchSeconds: 6,
+  predatorMaxStrikes: 4,
   targetAngleToleranceDeg: 14, // angular tolerance when checking target alignment
   colors: {
     skyTop: "#0c1233",
@@ -673,8 +675,15 @@ const gameState = {
   timerExpired: false,
   portalUnlocked: false,
   campaignComplete: false,
+  gameOver: false,
   tideElapsed: 0,
   tideReversed: false,
+  predator: {
+    nodeId: null,
+    requiredPigment: null,
+    timeRemaining: CONFIG.predatorMatchSeconds,
+    strikes: 0,
+  },
   energyExhausted: false,
   holdRotationAccum: 0,
   targetIndex: 0,
@@ -736,6 +745,8 @@ const dom = {
   btnRechargeReset: null,
   timeoutOverlay: null,
   btnTimeoutReset: null,
+  gameOverOverlay: null,
+  btnGameOverReset: null,
   portalOverlay: null,
   portalOverlayMessage: null,
   btnEnterPortal: null,
@@ -748,6 +759,9 @@ const dom = {
   targetMatchCount: null,
   targetMatchDetails: null,
   confirmationFeedback: null,
+  predatorWatch: null,
+  predatorCountdown: null,
+  predatorStrikes: null,
   targetBarFill: null,
   targetLegend: null,
   btnTargetPrev: null,
@@ -1212,6 +1226,7 @@ function renderTargetPanel() {
 }
 
 function cycleTargetPattern(direction) {
+  if (gameState.gameOver || gameState.timerExpired || gameState.campaignComplete) return;
   const count = TARGET_CONSTELLATIONS.length;
   const previousLevelId = getCurrentLevelId();
   gameState.targetIndex = (gameState.targetIndex + direction + count) % count;
@@ -1233,6 +1248,7 @@ function cycleTargetPattern(direction) {
   }
   gameState.portalUnlocked = false;
   gameState.campaignComplete = false;
+  startPredatorWatch();
   updateTimerUI();
   updateTideUI();
   updateEnergyUI();
@@ -1360,12 +1376,12 @@ function updateSelectionUI(node) {
   if (dom.btnShiftPrev) {
     dom.btnShiftPrev.disabled =
       !node || gameState.energyExhausted || gameState.timerExpired ||
-      gameState.portalUnlocked || gameState.campaignComplete;
+      gameState.portalUnlocked || gameState.campaignComplete || gameState.gameOver;
   }
   if (dom.btnShiftNext) {
     dom.btnShiftNext.disabled =
       !node || gameState.energyExhausted || gameState.timerExpired ||
-      gameState.portalUnlocked || gameState.campaignComplete;
+      gameState.portalUnlocked || gameState.campaignComplete || gameState.gameOver;
   }
 }
 
@@ -1415,7 +1431,8 @@ function updateTide(elapsedSeconds) {
     gameState.paused ||
     gameState.timerExpired ||
     gameState.portalUnlocked ||
-    gameState.campaignComplete
+    gameState.campaignComplete ||
+    gameState.gameOver
   ) {
     return;
   }
@@ -1433,6 +1450,170 @@ function updateTide(elapsedSeconds) {
   }
 }
 
+function findPredatorCandidate() {
+  const nodes = gameState.planisphere.nodes;
+  const { results } = evaluateTargetMatches();
+  const candidates = [];
+  const usedNodeIds = new Set();
+  const matchedNodeIds = new Set(
+    results.filter((result) => result.matchedNode).map((result) => result.matchedNode.id)
+  );
+
+  for (const result of results) {
+    const ringNodes = nodes.filter((node) => node.ring === result.ring);
+    let node = result.matchedNode;
+    let angularError = result.angularError;
+    const inRange = Boolean(node);
+
+    if (!node) {
+      const nearest = ringNodes
+        .filter((candidate) => !usedNodeIds.has(candidate.id) && !matchedNodeIds.has(candidate.id))
+        .map((candidate) => ({
+          node: candidate,
+          error: angularDistanceDeg(normalizeDegrees(candidate.angleRad), result.angleDeg),
+        }))
+        .sort((a, b) => a.error - b.error)[0];
+      if (nearest) {
+        node = nearest.node;
+        angularError = nearest.error;
+      }
+    }
+
+    if (!node || usedNodeIds.has(node.id)) continue;
+    usedNodeIds.add(node.id);
+    if (node.pigment === result.pigment) continue;
+
+    candidates.push({
+      node,
+      requiredPigment: result.pigment,
+      inRange,
+      angularError: Number.isFinite(angularError) ? angularError : Infinity,
+    });
+  }
+
+  candidates.sort((a, b) =>
+    Number(b.inRange) - Number(a.inRange) || a.angularError - b.angularError
+  );
+  return candidates[0] || null;
+}
+
+function updatePredatorUI() {
+  const predator = gameState.predator;
+  const node = gameState.planisphere.nodes.find((candidate) => candidate.id === predator.nodeId);
+  const active = Boolean(node) &&
+    !gameState.gameOver &&
+    !gameState.timerExpired &&
+    !gameState.portalUnlocked &&
+    !gameState.campaignComplete;
+
+  if (dom.predatorWatch) {
+    dom.predatorWatch.textContent = active
+      ? `Eyes on ${formatNodeDisplayName(node)} → ${PIGMENTS[predator.requiredPigment].name}`
+      : "Predator eyes are resting";
+  }
+  if (dom.predatorCountdown) {
+    dom.predatorCountdown.textContent = active
+      ? `${Math.ceil(predator.timeRemaining)}s`
+      : "—";
+  }
+  if (dom.predatorStrikes) {
+    dom.predatorStrikes.textContent = `Strikes ${predator.strikes} / ${CONFIG.predatorMaxStrikes}`;
+    dom.predatorStrikes.classList.toggle(
+      "is-danger",
+      predator.strikes >= CONFIG.predatorMaxStrikes - 1
+    );
+  }
+  if (dom.gameOverOverlay) {
+    dom.gameOverOverlay.hidden = !gameState.gameOver;
+  }
+}
+
+function startPredatorWatch() {
+  const predator = gameState.predator;
+  predator.nodeId = null;
+  predator.requiredPigment = null;
+  predator.timeRemaining = 0;
+
+  if (
+    gameState.gameOver ||
+    gameState.timerExpired ||
+    gameState.portalUnlocked ||
+    gameState.campaignComplete
+  ) {
+    updatePredatorUI();
+    return;
+  }
+
+  const candidate = findPredatorCandidate();
+  if (candidate) {
+    predator.nodeId = candidate.node.id;
+    predator.requiredPigment = candidate.requiredPigment;
+    predator.timeRemaining = CONFIG.predatorMatchSeconds;
+  }
+  updatePredatorUI();
+}
+
+function checkPredatorMatch() {
+  const predator = gameState.predator;
+  if (!predator.nodeId) {
+    startPredatorWatch();
+    return;
+  }
+
+  const watchedNode = gameState.planisphere.nodes.find((node) => node.id === predator.nodeId);
+  if (watchedNode && watchedNode.pigment === predator.requiredPigment) {
+    setStatus(`Predator repelled at ${formatNodeDisplayName(watchedNode)}`);
+    startPredatorWatch();
+  }
+}
+
+function triggerPredatorGameOver() {
+  gameState.gameOver = true;
+  gameState.predator.nodeId = null;
+  gameState.predator.requiredPigment = null;
+  gameState.predator.timeRemaining = 0;
+  clearRotationInputs();
+  resetDragState();
+  updatePredatorUI();
+  updateEnergyUI();
+  updatePortalUI();
+  setConfirmationFeedback("Four predator strikes — retry this sector", "incorrect");
+  setStatus("Predator Caught You");
+  renderFrame();
+}
+
+function recordPredatorStrike() {
+  gameState.predator.strikes += 1;
+  if (gameState.predator.strikes >= CONFIG.predatorMaxStrikes) {
+    triggerPredatorGameOver();
+    return;
+  }
+
+  startPredatorWatch();
+  setStatus(`Predator Strike ${gameState.predator.strikes} / ${CONFIG.predatorMaxStrikes}`);
+}
+
+function updatePredatorCountdown(elapsedSeconds) {
+  const predator = gameState.predator;
+  if (
+    !predator.nodeId ||
+    gameState.paused ||
+    gameState.timerExpired ||
+    gameState.portalUnlocked ||
+    gameState.campaignComplete ||
+    gameState.gameOver ||
+    gameState.energyExhausted
+  ) {
+    return;
+  }
+
+  predator.timeRemaining = Math.max(0, predator.timeRemaining - elapsedSeconds);
+  updatePredatorUI();
+  if (predator.timeRemaining === 0) {
+    recordPredatorStrike();
+  }
+}
+
 function updatePortalUI() {
   const nextTarget = TARGET_CONSTELLATIONS[gameState.targetIndex + 1];
   if (dom.portalOverlay) {
@@ -1446,15 +1627,20 @@ function updatePortalUI() {
   if (dom.timeoutOverlay) {
     dom.timeoutOverlay.hidden = !gameState.timerExpired;
   }
-  const locked = gameState.portalUnlocked || gameState.timerExpired || gameState.campaignComplete;
+  const locked =
+    gameState.portalUnlocked || gameState.timerExpired || gameState.campaignComplete || gameState.gameOver;
   if (dom.btnTargetPrev) dom.btnTargetPrev.disabled = locked;
   if (dom.btnTargetNext) dom.btnTargetNext.disabled = locked;
-  if (dom.btnPause) dom.btnPause.disabled = gameState.timerExpired || gameState.campaignComplete;
+  if (dom.btnPause) dom.btnPause.disabled = gameState.timerExpired || gameState.campaignComplete || gameState.gameOver;
+  updatePredatorUI();
 }
 
 function unlockPortal() {
-  if (gameState.portalUnlocked || gameState.timerExpired || gameState.campaignComplete) return;
+  if (gameState.portalUnlocked || gameState.timerExpired || gameState.campaignComplete || gameState.gameOver) return;
   gameState.portalUnlocked = true;
+  gameState.predator.nodeId = null;
+  gameState.predator.requiredPigment = null;
+  gameState.predator.timeRemaining = 0;
   clearRotationInputs();
   resetDragState();
   updatePortalUI();
@@ -1464,7 +1650,7 @@ function unlockPortal() {
 }
 
 function expireLevel() {
-  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) return;
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete || gameState.gameOver) return;
   gameState.timerRemaining = 0;
   gameState.timerExpired = true;
   clearRotationInputs();
@@ -1482,6 +1668,7 @@ function updateCountdown(elapsedSeconds) {
     gameState.timerExpired ||
     gameState.portalUnlocked ||
     gameState.campaignComplete ||
+    gameState.gameOver ||
     gameState.timerRemaining <= 0
   ) {
     return;
@@ -1506,7 +1693,7 @@ function clearConfirmationFeedback() {
 }
 
 function confirmTarget() {
-  if (gameState.paused || gameState.timerExpired || gameState.campaignComplete) return;
+  if (gameState.paused || gameState.timerExpired || gameState.campaignComplete || gameState.gameOver) return;
   if (gameState.portalUnlocked) {
     enterPortal();
     return;
@@ -1525,7 +1712,7 @@ function confirmTarget() {
 }
 
 function enterPortal() {
-  if (!gameState.portalUnlocked || gameState.paused || gameState.timerExpired) return;
+  if (!gameState.portalUnlocked || gameState.paused || gameState.timerExpired || gameState.gameOver) return;
   if (gameState.targetIndex < TARGET_CONSTELLATIONS.length - 1) {
     cycleTargetPattern(1);
     return;
@@ -1545,7 +1732,7 @@ function updateEnergyUI() {
   const pct = Math.max(0, Math.min(100, (energy / max) * 100));
   const level = pct <= 20 ? "low" : pct <= 40 ? "warn" : "high";
   const controlsLocked =
-    gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete;
+    gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete || gameState.gameOver;
 
   if (dom.hudEnergy) {
     dom.hudEnergy.textContent = `${energy} / ${max}`;
@@ -1585,7 +1772,7 @@ function handleEnergyExhausted() {
 }
 
 function hasAvailableEnergy(amount = 1) {
-  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) {
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete || gameState.gameOver) {
     return false;
   }
   if (gameState.energyExhausted || gameState.energy < amount) {
@@ -1616,7 +1803,7 @@ function consumeEnergy(amount = 1) {
  * through the high-contrast PIGMENT_KEYS wheel, updating HUD and canvas state.
  */
 function cycleSelectedPigment(direction) {
-  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) return false;
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete || gameState.gameOver) return false;
   const node = getSelectedNode();
   if (!node) {
     setStatus("Select a node first");
@@ -1635,6 +1822,7 @@ function cycleSelectedPigment(direction) {
     return false;
   }
 
+  checkPredatorMatch();
   gameState.moves += 1;
   gameState.planisphere.selectionPulse = gameState.paused ? 0 : 1;
   updateMovesUI();
@@ -1671,7 +1859,7 @@ function selectNode(node) {
  * leaving position, ring, angle, scale, label, and selection state intact.
  */
 function swapNodePigments(nodeA, nodeB) {
-  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) {
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete || gameState.gameOver) {
     return false;
   }
   if (!nodeA || !nodeB || nodeA === nodeB) return false;
@@ -1691,6 +1879,8 @@ function swapNodePigments(nodeA, nodeB) {
     nodeA.setPigment(pigmentB);
     nodeB.setPigment(pigmentA);
   }
+
+  checkPredatorMatch();
 
   // Trigger dual swap confirmation rings and crossover light arc
   if (!gameState.paused) {
@@ -1744,7 +1934,7 @@ function resetDragState() {
 }
 
 function handleCanvasPointerDown(event) {
-  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete) return;
+  if (gameState.timerExpired || gameState.portalUnlocked || gameState.campaignComplete || gameState.gameOver) return;
   if (event.button !== 0 && event.pointerType === "mouse") return;
   const pt = getCanvasPointerPosition(event);
   if (!pt) return;
@@ -1994,7 +2184,8 @@ function updateSimulation(dt) {
     !gameState.energyExhausted &&
     !gameState.timerExpired &&
     !gameState.portalUnlocked &&
-    !gameState.campaignComplete
+    !gameState.campaignComplete &&
+    !gameState.gameOver
   ) {
     const delta = rotDir * PLANISPHERE_CONFIG.manualRotateSpeed * dt;
     gameState.holdRotationAccum += Math.abs(delta);
@@ -2448,6 +2639,7 @@ function drawPlanisphere(ctx, width, height, accent, time) {
 
   // 6. Configurable ring nodes
   drawPlanisphereNodes(ctx, nodes, time);
+  drawPredatorEyes(ctx, nodes, cx, cy, time);
 
   // 7. Central interlocking astrolabe mechanism (resonates with selected pigment)
   const coreAccent = selectedNode
@@ -2740,6 +2932,62 @@ function drawPlanisphereNodes(ctx, nodes, time) {
   for (let i = 0; i < nodes.length; i++) {
     nodes[i].draw(ctx, time, i);
   }
+}
+
+function drawPredatorEyes(ctx, nodes, cx, cy, time) {
+  const predator = gameState.predator;
+  if (
+    !predator.nodeId ||
+    gameState.gameOver ||
+    gameState.timerExpired ||
+    gameState.portalUnlocked ||
+    gameState.campaignComplete
+  ) {
+    return;
+  }
+
+  const node = nodes.find((candidate) => candidate.id === predator.nodeId);
+  if (!node) return;
+
+  const dx = node.x - cx;
+  const dy = node.y - cy;
+  const distance = Math.hypot(dx, dy) || 1;
+  const outwardX = dx / distance;
+  const outwardY = dy / distance;
+  const eyeX = node.x + outwardX * (node.radius + 7);
+  const eyeY = node.y + outwardY * (node.radius + 7);
+  const pulse = 0.68 + 0.32 * Math.sin(time * 7);
+
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 77, 109, ${0.32 + pulse * 0.4})`;
+  ctx.lineWidth = 1.4;
+  ctx.shadowColor = "#ff4d6d";
+  ctx.shadowBlur = 8 + pulse * 8;
+  ctx.beginPath();
+  ctx.arc(node.x, node.y, node.radius + 5 + pulse * 2, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(eyeX, eyeY);
+  ctx.rotate(Math.atan2(outwardY, outwardX));
+  ctx.shadowColor = "#ff4d6d";
+  ctx.shadowBlur = 9 + pulse * 8;
+  ctx.fillStyle = "rgba(255, 230, 235, 0.98)";
+  ctx.strokeStyle = `rgba(255, 77, 109, ${0.72 + pulse * 0.25})`;
+  ctx.lineWidth = 1;
+  for (const offset of [-3.4, 3.4]) {
+    ctx.beginPath();
+    ctx.ellipse(0, offset, 3.3, 4.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#7f1230";
+    ctx.beginPath();
+    ctx.arc(-1, offset, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 230, 235, 0.98)";
+  }
+  ctx.restore();
 }
 
 function drawCentralMechanism(ctx, cx, cy, coreR, coreAngle, accent, time) {
@@ -3072,6 +3320,7 @@ function renderLoop(timestamp) {
   gameState.lastTimestamp = timestamp;
 
   updateCountdown(rawDt);
+  updatePredatorCountdown(rawDt);
   updateTide(rawDt);
   updateSimulation(dt);
   renderFrame();
@@ -3120,7 +3369,7 @@ function toggleGuides() {
 }
 
 function togglePause() {
-  if (gameState.timerExpired || gameState.campaignComplete) return;
+  if (gameState.timerExpired || gameState.campaignComplete || gameState.gameOver) return;
   gameState.paused = !gameState.paused;
   document.body.classList.toggle("is-paused", gameState.paused);
 
@@ -3168,6 +3417,11 @@ function resetView() {
   gameState.timerExpired = false;
   gameState.portalUnlocked = false;
   gameState.campaignComplete = false;
+  gameState.gameOver = false;
+  gameState.predator.nodeId = null;
+  gameState.predator.requiredPigment = null;
+  gameState.predator.timeRemaining = CONFIG.predatorMatchSeconds;
+  gameState.predator.strikes = 0;
   gameState.tideElapsed = 0;
   gameState.tideReversed = false;
   gameState.energyExhausted = false;
@@ -3176,6 +3430,7 @@ function resetView() {
   resetDragState();
   clearRotationInputs();
   resolvePlanisphereNodes(gameState.width, gameState.height);
+  startPredatorWatch();
   updateMovesUI();
   updateScoreUI();
   updateTimerUI();
@@ -3399,6 +3654,9 @@ function bindEvents() {
   if (dom.btnTimeoutReset) {
     dom.btnTimeoutReset.addEventListener("click", resetView);
   }
+  if (dom.btnGameOverReset) {
+    dom.btnGameOverReset.addEventListener("click", resetView);
+  }
   if (dom.btnEnterPortal) {
     dom.btnEnterPortal.addEventListener("click", enterPortal);
   }
@@ -3444,6 +3702,8 @@ function init() {
   dom.btnRechargeReset = document.getElementById("btnRechargeReset");
   dom.timeoutOverlay = document.getElementById("timeoutOverlay");
   dom.btnTimeoutReset = document.getElementById("btnTimeoutReset");
+  dom.gameOverOverlay = document.getElementById("gameOverOverlay");
+  dom.btnGameOverReset = document.getElementById("btnGameOverReset");
   dom.portalOverlay = document.getElementById("portalOverlay");
   dom.portalOverlayMessage = document.getElementById("portalOverlayMessage");
   dom.btnEnterPortal = document.getElementById("btnEnterPortal");
@@ -3456,6 +3716,9 @@ function init() {
   dom.targetMatchCount = document.getElementById("targetMatchCount");
   dom.targetMatchDetails = document.getElementById("targetMatchDetails");
   dom.confirmationFeedback = document.getElementById("confirmationFeedback");
+  dom.predatorWatch = document.getElementById("predatorWatch");
+  dom.predatorCountdown = document.getElementById("predatorCountdown");
+  dom.predatorStrikes = document.getElementById("predatorStrikes");
   dom.targetBarFill = document.getElementById("targetBarFill");
   dom.targetLegend = document.getElementById("targetLegend");
   dom.btnTargetPrev = document.getElementById("btnTargetPrev");
@@ -3489,6 +3752,8 @@ function init() {
   }
 
   resizeCanvas();
+  startPredatorWatch();
+  renderFrame();
   bindEvents();
   updateScoreUI();
   updateTimerUI();
@@ -3496,6 +3761,7 @@ function init() {
   updateMovesUI();
   updateEnergyUI();
   updatePortalUI();
+  updatePredatorUI();
   updateSelectionUI(null);
   updateRotationUI();
   setStatus("Rendering Active");

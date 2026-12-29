@@ -1079,6 +1079,16 @@ body.is-exhausted .status-dot {
   text-shadow: 0 0 14px rgba(251, 191, 36, 0.7);
 }
 
+.predator-gameover .energy-overlay-card {
+  border-color: rgba(255, 77, 109, 0.78);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65), 0 0 36px -8px rgba(255, 77, 109, 0.7);
+}
+
+.predator-gameover .overlay-cta {
+  background: linear-gradient(90deg, #fb7185, #f97316);
+  box-shadow: 0 0 18px -4px rgba(251, 113, 133, 0.65);
+}
+
 .energy-overlay-glyph {
   font-size: 1.5rem;
   color: #ff4d6d;
@@ -1548,6 +1558,37 @@ body.is-exhausted .status-dot {
 .confirmation-feedback.is-incorrect { color: #fbbf24; }
 .target-match-details.has-incorrect { color: #fbbf24; }
 .target-match-details.is-complete { color: #34d399; }
+.predator-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(255, 77, 109, 0.25);
+  border-radius: 8px;
+  background: rgba(255, 77, 109, 0.07);
+  color: var(--text-secondary);
+  font-size: 0.64rem;
+  font-variant-numeric: tabular-nums;
+}
+.predator-watch {
+  min-width: 0;
+  flex: 1 1 125px;
+}
+.predator-countdown {
+  color: #fb7185;
+  font-size: 0.76rem;
+}
+.predator-strikes {
+  color: #fda4af;
+  white-space: nowrap;
+}
+.predator-strikes.is-danger {
+  color: #fb7185;
+  font-weight: 750;
+}
 .target-bar-fill.is-complete {
   background: linear-gradient(90deg, #34d399, #38bdf8);
   box-shadow: 0 0 12px rgba(52, 211, 153, 0.55);

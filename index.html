@@ -175,6 +175,15 @@
                 <button type="button" class="overlay-cta" id="btnTimeoutReset">Retry Sector</button>
               </div>
             </div>
+
+            <div class="energy-overlay predator-gameover" id="gameOverOverlay" role="alertdialog" aria-modal="false" aria-labelledby="gameOverOverlayTitle" hidden>
+              <div class="energy-overlay-card">
+                <span class="energy-overlay-glyph" aria-hidden="true">&#10007;</span>
+                <h2 id="gameOverOverlayTitle">Predator Caught You</h2>
+                <p>Four strikes. Reset this sector and match each watched pigment before the eyes close in.</p>
+                <button type="button" class="overlay-cta" id="btnGameOverReset">Retry Sector</button>
+              </div>
+            </div>
           </div>
 
           <!-- Target Constellation Panel -->
@@ -206,6 +215,11 @@
               </div>
               <div class="target-match-details" id="targetMatchDetails" role="status" aria-live="polite">0 incorrect · 0 missing</div>
               <div class="confirmation-feedback" id="confirmationFeedback" role="status" aria-live="polite">Press Space to confirm</div>
+              <div class="predator-status" aria-live="off">
+                <span class="predator-watch" id="predatorWatch">Predator eyes are searching</span>
+                <strong class="predator-countdown" id="predatorCountdown">6s</strong>
+                <span class="predator-strikes" id="predatorStrikes">Strikes 0 / 4</span>
+              </div>
             </div>
 
             <ul class="target-legend" id="targetLegend" aria-label="Required node positions and pigments"></ul>
