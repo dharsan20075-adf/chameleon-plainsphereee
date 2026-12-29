@@ -1,11 +1,11 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 04: Planisphere Structure
+ * Chameleon Plainsphere — Phase 05: Pigment Node Objects
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
- * Renders the celestial sky, branching constellations, and a rotating
- * circular planisphere with configurable ring/node positions and an
- * interlocking central astrolabe mechanism.
+ * Renders the celestial sky, branching constellations, rotating circular
+ * planisphere, central astrolabe mechanism, and reusable PigmentNode objects
+ * with distinct high-contrast pigments, shapes, and selection states.
  */
 
 const ACCENTS = {
@@ -169,20 +169,313 @@ const CONSTELLATION_BLUEPRINTS = [
   },
 ];
 
-const NODE_TONES = {
-  cyan: { hex: "#38bdf8", rgb: "56, 189, 248" },
-  violet: { hex: "#a78bfa", rgb: "167, 139, 250" },
-  rose: { hex: "#f472b6", rgb: "244, 114, 182" },
-  gold: { hex: "#fbbf24", rgb: "251, 191, 36" },
-  emerald: { hex: "#34d399", rgb: "52, 211, 153" },
+/**
+ * High-contrast, evenly hue-separated jewel pigments so every node is
+ * immediately distinguishable against the dark celestial planisphere.
+ * Each pigment also carries a unique inner glyph for colorblind clarity.
+ */
+const PIGMENTS = {
+  ruby: {
+    key: "ruby",
+    name: "Ruby",
+    hex: "#ff4d6d",
+    light: "#ffc2cd",
+    dark: "#9e1435",
+    rgb: "255, 77, 109",
+    symbol: "diamond",
+  },
+  amber: {
+    key: "amber",
+    name: "Amber",
+    hex: "#ffc837",
+    light: "#fff0b8",
+    dark: "#996500",
+    rgb: "255, 200, 55",
+    symbol: "star",
+  },
+  emerald: {
+    key: "emerald",
+    name: "Emerald",
+    hex: "#22e58b",
+    light: "#c4ffe4",
+    dark: "#087544",
+    rgb: "34, 229, 139",
+    symbol: "triangle",
+  },
+  azure: {
+    key: "azure",
+    name: "Azure",
+    hex: "#2cc5ff",
+    light: "#cef1ff",
+    dark: "#095d87",
+    rgb: "44, 197, 255",
+    symbol: "ring",
+  },
+  amethyst: {
+    key: "amethyst",
+    name: "Amethyst",
+    hex: "#a86bff",
+    light: "#e6d4ff",
+    dark: "#54229e",
+    rgb: "168, 107, 255",
+    symbol: "hexagon",
+  },
+  magenta: {
+    key: "magenta",
+    name: "Magenta",
+    hex: "#ff5cd6",
+    light: "#ffd4f4",
+    dark: "#9c167b",
+    rgb: "255, 92, 214",
+    symbol: "plus",
+  },
 };
+
+const PIGMENT_KEYS = Object.keys(PIGMENTS);
+
+/**
+ * Reusable planisphere pigment node encapsulating position, pigment,
+ * hover/selection state, hit-testing, and self-contained canvas rendering.
+ */
+class PigmentNode {
+  constructor({
+    id,
+    ring = "outer",
+    angleDeg = 0,
+    pigment = "azure",
+    scale = 1,
+    label = "",
+    selected = false,
+  }) {
+    this.id = id;
+    this.ring = ring;
+    this.angleDeg = angleDeg;
+    this.angleRad = (angleDeg * Math.PI) / 180;
+    this.scale = scale;
+    this.label = label || id;
+    this.pigment = PIGMENTS[pigment] ? pigment : PIGMENT_KEYS[0];
+    this.selected = Boolean(selected);
+    this.hovered = false;
+
+    // Resolved screen-space position (updated each frame from ring rotation)
+    this.x = 0;
+    this.y = 0;
+    this.radius = 10;
+  }
+
+  get pigmentData() {
+    return PIGMENTS[this.pigment] || PIGMENTS.azure;
+  }
+
+  setPigment(pigmentKey) {
+    if (!PIGMENTS[pigmentKey]) return false;
+    this.pigment = pigmentKey;
+    return true;
+  }
+
+  select() {
+    this.selected = true;
+  }
+
+  deselect() {
+    this.selected = false;
+  }
+
+  toggleSelected() {
+    this.selected = !this.selected;
+    return this.selected;
+  }
+
+  setHovered(isHovered) {
+    this.hovered = Boolean(isHovered);
+  }
+
+  updatePosition(cx, cy, ringRadius, ringAngle, baseNodeR) {
+    this.angleRad = (this.angleDeg * Math.PI) / 180 + ringAngle;
+    this.radius = baseNodeR * this.scale;
+    this.x = cx + Math.cos(this.angleRad) * ringRadius;
+    this.y = cy + Math.sin(this.angleRad) * ringRadius;
+  }
+
+  containsPoint(px, py, hitPadding = 8) {
+    const dx = px - this.x;
+    const dy = py - this.y;
+    const hitR = this.radius + hitPadding;
+    return dx * dx + dy * dy <= hitR * hitR;
+  }
+
+  draw(ctx, time, index = 0) {
+    const pigment = this.pigmentData;
+    const pulse = 0.78 + 0.22 * Math.sin(time * 2.4 + index * 0.85);
+    const r = this.radius * (this.selected ? 1.12 : this.hovered ? 1.07 : 1);
+
+    ctx.save();
+    ctx.translate(this.x, this.y);
+
+    // Selection rotating starlight halo
+    if (this.selected) {
+      ctx.save();
+      ctx.rotate(time * 1.4);
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.6;
+      ctx.shadowColor = pigment.hex;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      ctx.strokeStyle = `rgba(${pigment.rgb}, 0.9)`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (this.hovered) {
+      ctx.strokeStyle = `rgba(${pigment.rgb}, 0.72)`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Recessed dark socket ring for crisp contrast against bright nebula/tracks
+    ctx.fillStyle = "rgba(5, 8, 24, 0.94)";
+    ctx.strokeStyle = this.selected
+      ? "#ffffff"
+      : `rgba(${pigment.rgb}, ${(0.55 + pulse * 0.3).toFixed(3)})`;
+    ctx.lineWidth = this.selected ? 1.8 : 1.35;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Soft colored aura glow
+    const auraRadius = r * (this.selected ? 2.6 : this.hovered ? 2.35 : 2.05);
+    const aura = ctx.createRadialGradient(0, 0, r * 0.25, 0, 0, auraRadius);
+    aura.addColorStop(0, `rgba(${pigment.rgb}, ${((this.selected ? 0.65 : 0.42) * pulse).toFixed(3)})`);
+    aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, auraRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // High-contrast saturated pigment orb body
+    const body = ctx.createRadialGradient(-r * 0.32, -r * 0.34, r * 0.08, 0, 0, r);
+    body.addColorStop(0, pigment.light);
+    body.addColorStop(0.42, pigment.hex);
+    body.addColorStop(1, pigment.dark);
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp rim highlight
+    ctx.strokeStyle = `rgba(255, 255, 255, ${this.selected ? 0.9 : 0.38})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Glossy specular sheen
+    ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.3, -r * 0.34, r * 0.28, r * 0.16, -0.55, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Distinct pigment emblem symbol for colorblind clarity
+    drawPigmentSymbol(ctx, pigment.symbol, r * 0.52);
+
+    ctx.restore();
+  }
+
+  clone() {
+    return new PigmentNode({
+      id: this.id,
+      ring: this.ring,
+      angleDeg: this.angleDeg,
+      pigment: this.pigment,
+      scale: this.scale,
+      label: this.label,
+      selected: this.selected,
+    });
+  }
+
+  toJSON() {
+    return {
+      id: this.id,
+      ring: this.ring,
+      angleDeg: this.angleDeg,
+      pigment: this.pigment,
+      selected: this.selected,
+      x: Math.round(this.x * 100) / 100,
+      y: Math.round(this.y * 100) / 100,
+    };
+  }
+}
+
+function drawPigmentSymbol(ctx, symbol, size) {
+  ctx.save();
+  ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+  ctx.strokeStyle = "rgba(8, 10, 28, 0.45)";
+  ctx.lineWidth = 0.9;
+
+  if (symbol === "star") {
+    drawSparkStar(ctx, 0, 0, size * 1.18, "rgba(255, 255, 255, 0.95)");
+  } else if (symbol === "diamond") {
+    ctx.beginPath();
+    ctx.moveTo(0, -size);
+    ctx.lineTo(size * 0.85, 0);
+    ctx.lineTo(0, size);
+    ctx.lineTo(-size * 0.85, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (symbol === "triangle") {
+    ctx.beginPath();
+    ctx.moveTo(0, -size * 0.95);
+    ctx.lineTo(size * 0.92, size * 0.72);
+    ctx.lineTo(-size * 0.92, size * 0.72);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (symbol === "ring") {
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
+    ctx.lineWidth = Math.max(1.5, size * 0.34);
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.68, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (symbol === "hexagon") {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 - Math.PI / 6;
+      const px = Math.cos(a) * size * 0.9;
+      const py = Math.sin(a) * size * 0.9;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (symbol === "plus") {
+    const t = size * 0.36;
+    const arm = size * 0.9;
+    ctx.beginPath();
+    ctx.rect(-t * 0.5, -arm, t, arm * 2);
+    ctx.rect(-arm, -t * 0.5, arm * 2, t);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
 
 const ROMAN_NUMERALS = ["XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
 
 /**
  * Configurable circular planisphere structure.
  * Ring radii are ratios relative to the computed planisphere bezel radius.
- * Nodes declare their ring, angular offset in degrees, visual kind, and tone.
+ * Nodes declare their ring, angular offset in degrees, pigment key, and scale.
  */
 const PLANISPHERE_CONFIG = {
   sizeRatio: 0.42,
@@ -197,21 +490,21 @@ const PLANISPHERE_CONFIG = {
     core: { radiusRatio: 0.25, rotationSpeed: 0.34 },
   },
   nodes: [
-    // Outer orbit ring (8 configurable nodes)
-    { id: "outer-1", ring: "outer", angleDeg: 0, kind: "anchor", tone: "cyan", scale: 1.15 },
-    { id: "outer-2", ring: "outer", angleDeg: 45, kind: "star", tone: "gold", scale: 0.96 },
-    { id: "outer-3", ring: "outer", angleDeg: 90, kind: "orb", tone: "violet", scale: 1.04 },
-    { id: "outer-4", ring: "outer", angleDeg: 135, kind: "prism", tone: "rose", scale: 0.96 },
-    { id: "outer-5", ring: "outer", angleDeg: 180, kind: "anchor", tone: "emerald", scale: 1.15 },
-    { id: "outer-6", ring: "outer", angleDeg: 225, kind: "star", tone: "cyan", scale: 0.96 },
-    { id: "outer-7", ring: "outer", angleDeg: 270, kind: "orb", tone: "gold", scale: 1.04 },
-    { id: "outer-8", ring: "outer", angleDeg: 315, kind: "prism", tone: "violet", scale: 0.96 },
+    // Outer orbit ring (8 reusable PigmentNode blueprints)
+    { id: "outer-1", ring: "outer", angleDeg: 0, pigment: "azure", scale: 1.12 },
+    { id: "outer-2", ring: "outer", angleDeg: 45, pigment: "amber", scale: 1.02 },
+    { id: "outer-3", ring: "outer", angleDeg: 90, pigment: "amethyst", scale: 1.08 },
+    { id: "outer-4", ring: "outer", angleDeg: 135, pigment: "ruby", scale: 1.02 },
+    { id: "outer-5", ring: "outer", angleDeg: 180, pigment: "emerald", scale: 1.12 },
+    { id: "outer-6", ring: "outer", angleDeg: 225, pigment: "magenta", scale: 1.02 },
+    { id: "outer-7", ring: "outer", angleDeg: 270, pigment: "azure", scale: 1.08 },
+    { id: "outer-8", ring: "outer", angleDeg: 315, pigment: "amber", scale: 1.02 },
 
-    // Inner orbit ring (4 configurable nodes linked to the central mechanism)
-    { id: "inner-1", ring: "inner", angleDeg: 0, kind: "prism", tone: "rose", scale: 1.08 },
-    { id: "inner-2", ring: "inner", angleDeg: 90, kind: "star", tone: "emerald", scale: 1.02 },
-    { id: "inner-3", ring: "inner", angleDeg: 180, kind: "prism", tone: "gold", scale: 1.08 },
-    { id: "inner-4", ring: "inner", angleDeg: 270, kind: "star", tone: "cyan", scale: 1.02 },
+    // Inner orbit ring (4 reusable PigmentNode blueprints linked to hub)
+    { id: "inner-1", ring: "inner", angleDeg: 0, pigment: "ruby", scale: 1.08 },
+    { id: "inner-2", ring: "inner", angleDeg: 90, pigment: "emerald", scale: 1.04 },
+    { id: "inner-3", ring: "inner", angleDeg: 180, pigment: "magenta", scale: 1.08 },
+    { id: "inner-4", ring: "inner", angleDeg: 270, pigment: "amethyst", scale: 1.04 },
   ],
 };
 
@@ -261,6 +554,8 @@ const gameState = {
     outerAngle: 0,
     innerAngle: 0,
     coreAngle: 0,
+    nodes: [],
+    selectedNodeId: null,
     resolvedNodes: [],
   },
 };
@@ -463,31 +758,128 @@ function getPlanisphereMetrics(width, height) {
   };
 }
 
+function createPlanisphereNodes(nodeConfigs = PLANISPHERE_CONFIG.nodes) {
+  return nodeConfigs.map((cfg) => new PigmentNode(cfg));
+}
+
 function resolvePlanisphereNodes(width, height) {
   const metrics = getPlanisphereMetrics(width, height);
   const { planisphere } = gameState;
-  const baseNodeR = Math.max(6.5, Math.min(12.5, metrics.bezelR * 0.056));
 
-  const resolved = PLANISPHERE_CONFIG.nodes.map((def) => {
-    const isInner = def.ring === "inner";
+  if (!planisphere.nodes || planisphere.nodes.length === 0) {
+    planisphere.nodes = createPlanisphereNodes(PLANISPHERE_CONFIG.nodes);
+  }
+
+  const baseNodeR = Math.max(8, Math.min(14.5, metrics.bezelR * 0.064));
+
+  for (let i = 0; i < planisphere.nodes.length; i++) {
+    const node = planisphere.nodes[i];
+    const isInner = node.ring === "inner";
     const ringRadius = isInner ? metrics.innerR : metrics.outerR;
     const ringAngle = isInner ? planisphere.innerAngle : planisphere.outerAngle;
-    const angleRad = (def.angleDeg * Math.PI) / 180 + ringAngle;
+    node.updatePosition(metrics.cx, metrics.cy, ringRadius, ringAngle, baseNodeR);
+  }
 
-    return {
-      id: def.id,
-      ring: def.ring,
-      kind: def.kind,
-      tone: NODE_TONES[def.tone] || NODE_TONES.cyan,
-      angleRad,
-      radius: baseNodeR * (def.scale || 1),
-      x: metrics.cx + Math.cos(angleRad) * ringRadius,
-      y: metrics.cy + Math.sin(angleRad) * ringRadius,
-    };
-  });
+  planisphere.resolvedNodes = planisphere.nodes;
+  return { metrics, nodes: planisphere.nodes };
+}
 
-  planisphere.resolvedNodes = resolved;
-  return { metrics, nodes: resolved };
+function getCanvasPointerPosition(event) {
+  if (!dom.canvas) return null;
+  const rect = dom.canvas.getBoundingClientRect();
+  return {
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
+  };
+}
+
+function findNodeAtPoint(px, py) {
+  const { nodes } = gameState.planisphere;
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    if (nodes[i].containsPoint(px, py)) {
+      return nodes[i];
+    }
+  }
+  return null;
+}
+
+function selectNode(node) {
+  const { nodes } = gameState.planisphere;
+  for (let i = 0; i < nodes.length; i++) {
+    nodes[i].deselect();
+  }
+
+  if (node) {
+    node.select();
+    gameState.planisphere.selectedNodeId = node.id;
+    setStatus(`Selected ${node.pigmentData.name}`);
+  } else {
+    gameState.planisphere.selectedNodeId = null;
+    setStatus(gameState.paused ? "Orbit Paused" : "Rendering Active");
+  }
+}
+
+function handleCanvasPointerMove(event) {
+  const pt = getCanvasPointerPosition(event);
+  if (!pt) return;
+
+  const hit = findNodeAtPoint(pt.x, pt.y);
+  let changed = false;
+
+  const { nodes } = gameState.planisphere;
+  for (let i = 0; i < nodes.length; i++) {
+    const isHovered = nodes[i] === hit;
+    if (nodes[i].hovered !== isHovered) {
+      nodes[i].setHovered(isHovered);
+      changed = true;
+    }
+  }
+
+  if (dom.canvas) {
+    dom.canvas.style.cursor = hit ? "pointer" : "default";
+  }
+
+  if (changed && gameState.paused) {
+    renderFrame();
+  }
+}
+
+function handleCanvasPointerLeave() {
+  let changed = false;
+  const { nodes } = gameState.planisphere;
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].hovered) {
+      nodes[i].setHovered(false);
+      changed = true;
+    }
+  }
+  if (dom.canvas) {
+    dom.canvas.style.cursor = "default";
+  }
+  if (changed && gameState.paused) {
+    renderFrame();
+  }
+}
+
+function handleCanvasClick(event) {
+  const pt = getCanvasPointerPosition(event);
+  if (!pt) return;
+
+  const hit = findNodeAtPoint(pt.x, pt.y);
+  if (!hit) {
+    if (gameState.planisphere.selectedNodeId !== null) {
+      selectNode(null);
+      renderFrame();
+    }
+    return;
+  }
+
+  if (hit.selected) {
+    selectNode(null);
+  } else {
+    selectNode(hit);
+  }
+  renderFrame();
 }
 
 function updateSimulation(dt) {
@@ -1087,60 +1479,7 @@ function drawOrbitTrack(ctx, cx, cy, radius, angle, primaryRgb, secondaryRgb, li
 
 function drawPlanisphereNodes(ctx, nodes, time) {
   for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    const pulse = 0.72 + 0.28 * Math.sin(time * 2.2 + i * 0.9);
-    const r = node.radius;
-
-    ctx.save();
-    ctx.translate(node.x, node.y);
-
-    // Outer recessed socket ring
-    ctx.fillStyle = "rgba(6, 9, 28, 0.88)";
-    ctx.strokeStyle = `rgba(${node.tone.rgb}, ${(0.45 + pulse * 0.25).toFixed(3)})`;
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.arc(0, 0, r + 3.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Soft glowing aura
-    const aura = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 2.2);
-    aura.addColorStop(0, `rgba(${node.tone.rgb}, ${(0.48 * pulse).toFixed(3)})`);
-    aura.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Glassy colored orb body
-    const body = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
-    body.addColorStop(0, "#ffffff");
-    body.addColorStop(0.35, node.tone.hex);
-    body.addColorStop(1, `rgba(${node.tone.rgb}, 0.35)`);
-    ctx.fillStyle = body;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Kind-specific center detail
-    if (node.kind === "star") {
-      drawSparkStar(ctx, 0, 0, r * 0.68, "rgba(255, 255, 255, 0.92)");
-    } else if (node.kind === "prism") {
-      ctx.save();
-      ctx.rotate(Math.PI * 0.25);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
-      const d = r * 0.56;
-      ctx.fillRect(-d * 0.5, -d * 0.5, d, d);
-      ctx.restore();
-    } else if (node.kind === "anchor") {
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.46, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    ctx.restore();
+    nodes[i].draw(ctx, time, i);
   }
 }
 
@@ -1413,6 +1752,11 @@ function resetView() {
   gameState.planisphere.outerAngle = 0;
   gameState.planisphere.innerAngle = 0;
   gameState.planisphere.coreAngle = 0;
+  gameState.planisphere.nodes = createPlanisphereNodes(PLANISPHERE_CONFIG.nodes);
+  gameState.planisphere.selectedNodeId = null;
+  if (dom.canvas) {
+    dom.canvas.style.cursor = "default";
+  }
   seedCelestialField(gameState.width, gameState.height);
   setStatus("Starlight Reset");
   renderFrame();
@@ -1420,6 +1764,12 @@ function resetView() {
 
 function bindEvents() {
   window.addEventListener("resize", resizeCanvas);
+
+  if (dom.canvas) {
+    dom.canvas.addEventListener("pointermove", handleCanvasPointerMove);
+    dom.canvas.addEventListener("pointerleave", handleCanvasPointerLeave);
+    dom.canvas.addEventListener("click", handleCanvasClick);
+  }
 
   if (typeof ResizeObserver === "function" && dom.canvas) {
     resizeObserver = new ResizeObserver(() => resizeCanvas());
