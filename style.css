@@ -368,9 +368,13 @@ body.is-paused .status-dot {
 .hud-panel {
   display: grid;
   grid-template-columns: 1.35fr repeat(4, 1fr);
-  grid-template-columns: 1.25fr 1.2fr repeat(4, 1fr);
+  grid-template-columns: 1.25fr 1.2fr repeat(5, 1fr);
   gap: 10px;
   flex-shrink: 0;
+}
+
+.hud-card[hidden] {
+  display: none;
 }
 
 .hud-card {

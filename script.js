@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 15: Portal & Countdown Mechanism
+ * Chameleon Plainsphere — Phase 16: Chromatic Tide
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
  * Features target constellation blueprints displayed beside the planisphere
  * with live ring-angle alignment checking alongside rotation, selection,
@@ -511,6 +511,10 @@ const PLANISPHERE_CONFIG = {
   ],
 };
 
+const CHROMATIC_TIDE_NODE_IDS = [
+  "outer-1", "outer-2", "outer-3", "outer-5", "outer-7", "inner-1", "inner-2",
+];
+
 /**
  * Target constellation puzzle patterns defining required node positions
  * (ring + target angle in degrees) and required pigments.
@@ -519,6 +523,7 @@ const PLANISPHERE_CONFIG = {
 const TARGET_CONSTELLATIONS = [
   {
     id: "hidden-constellation",
+    levelId: 1,
     sector: "01",
     name: "The Hidden Constellation",
     maxEnergy: 60,
@@ -539,17 +544,21 @@ const TARGET_CONSTELLATIONS = [
   },
   {
     id: "solar-crown",
+    levelId: 2,
     sector: "02",
+    levelName: "Chromatic Tide",
     name: "Solar Crown",
+    maxEnergy: 60,
+    timeLimitSeconds: 150,
+    nodeIds: CHROMATIC_TIDE_NODE_IDS,
     requirements: [
       { ring: "outer", angleDeg: 0, pigment: "ruby" },
       { ring: "outer", angleDeg: 45, pigment: "amber" },
       { ring: "outer", angleDeg: 90, pigment: "ruby" },
       { ring: "outer", angleDeg: 180, pigment: "emerald" },
-      { ring: "outer", angleDeg: 225, pigment: "azure" },
       { ring: "outer", angleDeg: 270, pigment: "emerald" },
+      { ring: "inner", angleDeg: 0, pigment: "magenta" },
       { ring: "inner", angleDeg: 90, pigment: "amber" },
-      { ring: "inner", angleDeg: 270, pigment: "azure" },
     ],
     edges: [
       [0, 1],
@@ -558,62 +567,63 @@ const TARGET_CONSTELLATIONS = [
       [6, 0],
       [3, 4],
       [4, 5],
-      [5, 7],
-      [7, 3],
+      [5, 3],
     ],
   },
   {
     id: "emerald-lyre",
-    sector: "03",
+    levelId: 2,
+    sector: "02",
+    levelName: "Chromatic Tide",
     name: "Emerald Lyre",
+    maxEnergy: 60,
+    timeLimitSeconds: 150,
+    nodeIds: CHROMATIC_TIDE_NODE_IDS,
     requirements: [
-      { ring: "outer", angleDeg: 45, pigment: "emerald" },
-      { ring: "outer", angleDeg: 135, pigment: "azure" },
-      { ring: "outer", angleDeg: 225, pigment: "emerald" },
-      { ring: "outer", angleDeg: 315, pigment: "amethyst" },
+      { ring: "outer", angleDeg: 0, pigment: "emerald" },
+      { ring: "outer", angleDeg: 45, pigment: "azure" },
+      { ring: "outer", angleDeg: 90, pigment: "emerald" },
+      { ring: "outer", angleDeg: 180, pigment: "amethyst" },
+      { ring: "outer", angleDeg: 270, pigment: "amber" },
       { ring: "inner", angleDeg: 0, pigment: "emerald" },
       { ring: "inner", angleDeg: 90, pigment: "magenta" },
-      { ring: "inner", angleDeg: 180, pigment: "emerald" },
-      { ring: "inner", angleDeg: 270, pigment: "amber" },
     ],
     edges: [
-      [0, 4],
-      [4, 3],
-      [1, 6],
-      [6, 2],
-      [4, 5],
-      [5, 6],
-      [6, 7],
-      [7, 4],
+      [0, 1],
+      [1, 2],
+      [2, 5],
+      [5, 0],
+      [3, 4],
+      [4, 6],
+      [6, 3],
     ],
   },
   {
     id: "prism-nova",
-    sector: "04",
+    levelId: 2,
+    sector: "02",
+    levelName: "Chromatic Tide",
     name: "Prism Nova",
+    maxEnergy: 60,
+    timeLimitSeconds: 150,
+    nodeIds: CHROMATIC_TIDE_NODE_IDS,
     requirements: [
       { ring: "outer", angleDeg: 0, pigment: "ruby" },
       { ring: "outer", angleDeg: 45, pigment: "amber" },
       { ring: "outer", angleDeg: 90, pigment: "emerald" },
-      { ring: "outer", angleDeg: 135, pigment: "azure" },
       { ring: "outer", angleDeg: 180, pigment: "amethyst" },
-      { ring: "outer", angleDeg: 225, pigment: "magenta" },
-      { ring: "outer", angleDeg: 270, pigment: "amber" },
-      { ring: "outer", angleDeg: 315, pigment: "azure" },
+      { ring: "outer", angleDeg: 270, pigment: "magenta" },
       { ring: "inner", angleDeg: 0, pigment: "magenta" },
       { ring: "inner", angleDeg: 90, pigment: "ruby" },
-      { ring: "inner", angleDeg: 180, pigment: "emerald" },
-      { ring: "inner", angleDeg: 270, pigment: "amethyst" },
     ],
     edges: [
-      [0, 8],
-      [8, 9],
-      [2, 9],
-      [9, 10],
-      [4, 10],
-      [10, 11],
-      [6, 11],
-      [11, 8],
+      [0, 1],
+      [1, 2],
+      [2, 6],
+      [6, 0],
+      [3, 4],
+      [4, 5],
+      [5, 3],
     ],
   },
 ];
@@ -629,6 +639,7 @@ const CONFIG = {
   dragThresholdPx: 7, // pointer travel required before click becomes drag-swap
   maxEnergy: 20, // energy points available for patterns without a level override
   levelDurationSeconds: 120,
+  tideReversalSeconds: 12,
   targetAngleToleranceDeg: 14, // angular tolerance when checking target alignment
   colors: {
     skyTop: "#0c1233",
@@ -662,6 +673,8 @@ const gameState = {
   timerExpired: false,
   portalUnlocked: false,
   campaignComplete: false,
+  tideElapsed: 0,
+  tideReversed: false,
   energyExhausted: false,
   holdRotationAccum: 0,
   targetIndex: 0,
@@ -711,6 +724,8 @@ const dom = {
   viewportReadout: null,
   fpsReadout: null,
   hudTimer: null,
+  hudTideCard: null,
+  hudTide: null,
   hudScore: null,
   hudMoves: null,
   hudEnergy: null,
@@ -728,6 +743,7 @@ const dom = {
   hudSectorName: null,
   targetCanvas: null,
   targetCtx: null,
+  targetEyebrow: null,
   targetName: null,
   targetMatchCount: null,
   targetMatchDetails: null,
@@ -906,6 +922,14 @@ function getCurrentTarget() {
   return TARGET_CONSTELLATIONS[gameState.targetIndex] || TARGET_CONSTELLATIONS[0];
 }
 
+function getCurrentLevelId() {
+  return getCurrentTarget().levelId;
+}
+
+function isChromaticTideLevel() {
+  return getCurrentLevelId() === 2;
+}
+
 function getCurrentLevelEnergy() {
   return getCurrentTarget().maxEnergy || CONFIG.maxEnergy;
 }
@@ -919,6 +943,10 @@ function getCurrentNodeConfigs() {
   if (!nodeIds) return PLANISPHERE_CONFIG.nodes;
   const requiredNodeIds = new Set(nodeIds);
   return PLANISPHERE_CONFIG.nodes.filter((node) => requiredNodeIds.has(node.id));
+}
+
+function getEffectiveRotationDirection(direction) {
+  return isChromaticTideLevel() && gameState.tideReversed ? -direction : direction;
 }
 
 function angularDistanceDeg(a, b) {
@@ -1009,11 +1037,20 @@ function renderTargetPanel() {
   if (dom.targetName) {
     dom.targetName.textContent = target.name;
   }
+  if (dom.targetEyebrow) {
+    const levelPatterns = TARGET_CONSTELLATIONS.filter(
+      (item) => item.levelId === target.levelId
+    );
+    const patternIndex = levelPatterns.findIndex((item) => item.id === target.id);
+    dom.targetEyebrow.textContent = levelPatterns.length > 1
+      ? `Constellation ${patternIndex + 1} of ${levelPatterns.length}`
+      : "Target Pattern";
+  }
   if (dom.hudLevel) {
     dom.hudLevel.textContent = target.sector;
   }
   if (dom.hudSectorName) {
-    dom.hudSectorName.textContent = target.name;
+    dom.hudSectorName.textContent = target.levelName || target.name;
   }
   if (dom.targetMatchCount) {
     dom.targetMatchCount.textContent = `${matchedCount} / ${total}`;
@@ -1176,7 +1213,9 @@ function renderTargetPanel() {
 
 function cycleTargetPattern(direction) {
   const count = TARGET_CONSTELLATIONS.length;
+  const previousLevelId = getCurrentLevelId();
   gameState.targetIndex = (gameState.targetIndex + direction + count) % count;
+  const levelChanged = getCurrentLevelId() !== previousLevelId;
   gameState.planisphere.nodes = createPlanisphereNodes(getCurrentNodeConfigs());
   gameState.planisphere.selectedNodeId = null;
   resetDragState();
@@ -1184,13 +1223,18 @@ function cycleTargetPattern(direction) {
   if (gameState.width > 0 && gameState.height > 0) {
     resolvePlanisphereNodes(gameState.width, gameState.height);
   }
-  gameState.energy = getCurrentLevelEnergy();
-  gameState.energyExhausted = false;
-  gameState.timerRemaining = getCurrentLevelDuration();
-  gameState.timerExpired = false;
+  if (levelChanged) {
+    gameState.energy = getCurrentLevelEnergy();
+    gameState.energyExhausted = false;
+    gameState.timerRemaining = getCurrentLevelDuration();
+    gameState.timerExpired = false;
+    gameState.tideElapsed = 0;
+    gameState.tideReversed = false;
+  }
   gameState.portalUnlocked = false;
   gameState.campaignComplete = false;
   updateTimerUI();
+  updateTideUI();
   updateEnergyUI();
   updatePortalUI();
   updateSelectionUI(null);
@@ -1346,6 +1390,47 @@ function updateTimerUI() {
   const seconds = remaining % 60;
   dom.hudTimer.textContent = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
   dom.hudTimer.classList.toggle("is-low", remaining <= 30);
+}
+
+function updateTideUI() {
+  const tideActive = isChromaticTideLevel();
+  if (dom.hudTideCard) {
+    dom.hudTideCard.hidden = !tideActive;
+  }
+  if (!dom.hudTide) return;
+  if (!tideActive) {
+    dom.hudTide.textContent = "Calm";
+    return;
+  }
+
+  const phase = gameState.tideElapsed % CONFIG.tideReversalSeconds;
+  const untilReversal = Math.ceil(CONFIG.tideReversalSeconds - phase);
+  dom.hudTide.textContent =
+    `${gameState.tideReversed ? "Reversed" : "Forward"} · ${untilReversal}s`;
+}
+
+function updateTide(elapsedSeconds) {
+  if (
+    !isChromaticTideLevel() ||
+    gameState.paused ||
+    gameState.timerExpired ||
+    gameState.portalUnlocked ||
+    gameState.campaignComplete
+  ) {
+    return;
+  }
+
+  const interval = CONFIG.tideReversalSeconds;
+  const previousReversal = gameState.tideReversed;
+  const previousReversalCount = Math.floor(gameState.tideElapsed / interval);
+  gameState.tideElapsed += elapsedSeconds;
+  const reversalCount = Math.floor(gameState.tideElapsed / interval);
+  gameState.tideReversed = reversalCount % 2 === 1;
+  updateTideUI();
+
+  if (reversalCount > previousReversalCount && gameState.tideReversed !== previousReversal) {
+    setStatus(gameState.tideReversed ? "Tide Reversed" : "Tide Flow Restored");
+  }
 }
 
 function updatePortalUI() {
@@ -1862,7 +1947,7 @@ function getActiveRotationDirection() {
 }
 
 function updateRotationUI() {
-  const dir = getActiveRotationDirection();
+  const dir = getEffectiveRotationDirection(getActiveRotationDirection());
   if (dom.btnRotateCCW) {
     dom.btnRotateCCW.classList.toggle("is-active", dir < 0);
   }
@@ -1903,7 +1988,7 @@ function clearRotationInputs() {
 
 function updateSimulation(dt) {
   // Smooth continuous player rotation spends 1 energy per 45 deg crossed
-  const rotDir = getActiveRotationDirection();
+  const rotDir = getEffectiveRotationDirection(getActiveRotationDirection());
   if (
     rotDir !== 0 &&
     !gameState.energyExhausted &&
@@ -2987,6 +3072,7 @@ function renderLoop(timestamp) {
   gameState.lastTimestamp = timestamp;
 
   updateCountdown(rawDt);
+  updateTide(rawDt);
   updateSimulation(dt);
   renderFrame();
 
@@ -3082,6 +3168,8 @@ function resetView() {
   gameState.timerExpired = false;
   gameState.portalUnlocked = false;
   gameState.campaignComplete = false;
+  gameState.tideElapsed = 0;
+  gameState.tideReversed = false;
   gameState.energyExhausted = false;
   gameState.holdRotationAccum = 0;
   gameState.swapEffects = [];
@@ -3091,6 +3179,7 @@ function resetView() {
   updateMovesUI();
   updateScoreUI();
   updateTimerUI();
+  updateTideUI();
   updateEnergyUI();
   updatePortalUI();
   clearConfirmationFeedback();
@@ -3149,7 +3238,7 @@ function handleKeyDown(event) {
     event.preventDefault();
   }
 
-  const dir = isRight ? 1 : -1;
+  const dir = getEffectiveRotationDirection(isRight ? 1 : -1);
 
   // Apply crisp immediate step on initial press (also works while paused)
   if (!event.repeat) {
@@ -3211,10 +3300,11 @@ function bindHoldRotateButton(button, inputKey, dir) {
     if (event.button !== 0 && event.pointerType === "mouse") return;
     if (!consumeEnergy(1)) return;
     gameState.holdRotationAccum = 0;
-    applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
+    const rotationDir = getEffectiveRotationDirection(dir);
+    applyPlanisphereRotation(rotationDir * PLANISPHERE_CONFIG.manualStepRad);
     if (!gameState.energyExhausted) {
       gameState.input[inputKey] = true;
-      setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+      setStatus(rotationDir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
     }
     renderFrame();
   });
@@ -3226,9 +3316,10 @@ function bindHoldRotateButton(button, inputKey, dir) {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       if (!consumeEnergy(1)) return;
-      applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
+      const rotationDir = getEffectiveRotationDirection(dir);
+      applyPlanisphereRotation(rotationDir * PLANISPHERE_CONFIG.manualStepRad);
       if (!gameState.energyExhausted) {
-        setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+        setStatus(rotationDir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
       }
       renderFrame();
     }
@@ -3341,6 +3432,8 @@ function init() {
   dom.viewportReadout = document.getElementById("viewportReadout");
   dom.fpsReadout = document.getElementById("fpsReadout");
   dom.hudTimer = document.getElementById("hudTimer");
+  dom.hudTideCard = document.getElementById("hudTideCard");
+  dom.hudTide = document.getElementById("hudTide");
   dom.hudScore = document.getElementById("hudScore");
   dom.hudMoves = document.getElementById("hudMoves");
   dom.hudEnergy = document.getElementById("hudEnergy");
@@ -3358,6 +3451,7 @@ function init() {
   dom.hudSectorName = document.getElementById("hudSectorName");
   dom.targetCanvas = document.getElementById("targetCanvas");
   dom.targetCtx = dom.targetCanvas ? dom.targetCanvas.getContext("2d") : null;
+  dom.targetEyebrow = document.getElementById("targetEyebrow");
   dom.targetName = document.getElementById("targetName");
   dom.targetMatchCount = document.getElementById("targetMatchCount");
   dom.targetMatchDetails = document.getElementById("targetMatchDetails");
@@ -3398,6 +3492,7 @@ function init() {
   bindEvents();
   updateScoreUI();
   updateTimerUI();
+  updateTideUI();
   updateMovesUI();
   updateEnergyUI();
   updatePortalUI();
