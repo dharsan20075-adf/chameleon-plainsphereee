@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 11: Target Constellations
+ * Chameleon Plainsphere — Phase 13: Constellation Confirmation
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
  * Features target constellation blueprints displayed beside the planisphere
  * with live ring-angle alignment checking alongside rotation, selection,
@@ -656,6 +656,7 @@ const gameState = {
   paused: false,
   showGuides: true,
   accentKey: "aurora",
+  score: 0,
   moves: 0,
   energy: CONFIG.maxEnergy,
   energyExhausted: false,
@@ -706,6 +707,7 @@ const dom = {
   statusText: null,
   viewportReadout: null,
   fpsReadout: null,
+  hudScore: null,
   hudMoves: null,
   hudEnergy: null,
   hudEnergyCard: null,
@@ -719,6 +721,8 @@ const dom = {
   targetCtx: null,
   targetName: null,
   targetMatchCount: null,
+  targetMatchDetails: null,
+  confirmationFeedback: null,
   targetBarFill: null,
   targetLegend: null,
   btnTargetPrev: null,
@@ -905,32 +909,56 @@ function angularDistanceDeg(a, b) {
 function evaluateTargetMatches() {
   const target = getCurrentTarget();
   const nodes = gameState.planisphere.nodes || [];
+  const usedNodeIds = new Set();
+
+  // Build all in-tolerance candidates, then assign the closest candidate to
+  // each required slot. A physical node can satisfy only one target position.
   const results = target.requirements.map((req) => {
-    let matchedNode = null;
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
-      if (node.ring !== req.ring) continue;
-      const nodeDeg = normalizeDegrees(node.angleRad);
-      if (angularDistanceDeg(nodeDeg, req.angleDeg) <= CONFIG.targetAngleToleranceDeg) {
-        if (node.pigment === req.pigment) {
-          matchedNode = node;
-          break;
-        }
-      }
-    }
+    const candidates = nodes
+      .filter((node) => node.ring === req.ring)
+      .map((node) => ({
+        node,
+        distance: angularDistanceDeg(normalizeDegrees(node.angleRad), req.angleDeg),
+        pigmentMatches: node.pigment === req.pigment,
+      }))
+      .filter((candidate) => candidate.distance <= CONFIG.targetAngleToleranceDeg)
+      .sort((a, b) =>
+        a.distance - b.distance || Number(b.pigmentMatches) - Number(a.pigmentMatches)
+      );
+
+    const candidate = candidates.find((item) => !usedNodeIds.has(item.node.id));
+    const matchedNode = candidate ? candidate.node : null;
+    if (matchedNode) usedNodeIds.add(matchedNode.id);
+
+    const status = !matchedNode
+      ? "missing"
+      : matchedNode.pigment === req.pigment
+        ? "correct"
+        : "incorrect";
+
     return {
       ...req,
-      matched: Boolean(matchedNode),
+      status,
+      matched: status === "correct",
       matchedNode,
+      angularError: candidate ? candidate.distance : null,
+      actualPigment: matchedNode ? matchedNode.pigment : null,
     };
   });
 
-  const matchedCount = results.filter((r) => r.matched).length;
+  const correctCount = results.filter((item) => item.status === "correct").length;
+  const incorrectCount = results.filter((item) => item.status === "incorrect").length;
+  const missingCount = results.filter((item) => item.status === "missing").length;
+
   return {
     target,
     results,
-    matchedCount,
+    matchedCount: correctCount,
+    correctCount,
+    incorrectCount,
+    missingCount,
     total: results.length,
+    complete: results.length > 0 && correctCount === results.length,
   };
 }
 
@@ -947,7 +975,9 @@ function resizeTargetCanvas() {
 }
 
 function renderTargetPanel() {
-  const { target, results, matchedCount, total } = evaluateTargetMatches();
+  const {
+    target, results, matchedCount, incorrectCount, missingCount, total, complete
+  } = evaluateTargetMatches();
 
   if (dom.targetName) {
     dom.targetName.textContent = target.name;
@@ -963,6 +993,13 @@ function renderTargetPanel() {
   }
   if (dom.targetBarFill) {
     dom.targetBarFill.style.width = `${total > 0 ? (matchedCount / total) * 100 : 0}%`;
+    dom.targetBarFill.classList.toggle("is-complete", complete);
+  }
+  if (dom.targetMatchDetails) {
+    dom.targetMatchDetails.textContent =
+      `${incorrectCount} incorrect · ${missingCount} missing`;
+    dom.targetMatchDetails.classList.toggle("has-incorrect", incorrectCount > 0);
+    dom.targetMatchDetails.classList.toggle("is-complete", complete);
   }
 
   // Render crisp target legend chips
@@ -972,8 +1009,14 @@ function renderTargetPanel() {
         const pigment = PIGMENTS[item.pigment] || PIGMENTS.azure;
         const ringShort = item.ring === "inner" ? "IN" : "OUT";
         const degText = `${Math.round(item.angleDeg)}°`;
-        const cls = item.matched ? "target-chip is-matched" : "target-chip";
-        return `<li class="${cls}" style="--chip-color: ${pigment.hex}" title="${ringShort} ${degText} — ${pigment.name}"><span class="target-chip-dot" aria-hidden="true"></span><span class="target-chip-text">${ringShort} ${degText}</span></li>`;
+        const cls = `target-chip is-${item.status}`;
+        const actual = item.actualPigment ? PIGMENTS[item.actualPigment].name : "No node in range";
+        const title = item.status === "correct"
+          ? `${ringShort} ${degText} — correct ${pigment.name}`
+          : item.status === "incorrect"
+            ? `${ringShort} ${degText} — expected ${pigment.name}, found ${actual}`
+            : `${ringShort} ${degText} — expected ${pigment.name}, no node in range`;
+        return `<li class="${cls}" style="--chip-color: ${pigment.hex}" title="${title}"><span class="target-chip-dot" aria-hidden="true"></span><span class="target-chip-text">${ringShort} ${degText}</span></li>`;
       })
       .join("");
     if (dom.targetLegend.dataset.lastHtml !== html) {
@@ -1107,6 +1150,7 @@ function renderTargetPanel() {
 function cycleTargetPattern(direction) {
   const count = TARGET_CONSTELLATIONS.length;
   gameState.targetIndex = (gameState.targetIndex + direction + count) % count;
+  clearConfirmationFeedback();
   renderTargetPanel();
   setStatus(`Target: ${getCurrentTarget().name}`);
 }
@@ -1237,6 +1281,39 @@ function updateMovesUI() {
   if (dom.hudMoves) {
     dom.hudMoves.textContent = String(gameState.moves);
   }
+}
+
+function updateScoreUI() {
+  if (!dom.hudScore) return;
+  const scoreText = gameState.score < 0
+    ? `-${String(Math.abs(gameState.score)).padStart(3, "0")}`
+    : String(gameState.score).padStart(4, "0");
+  dom.hudScore.textContent = scoreText;
+}
+
+function setConfirmationFeedback(message, result) {
+  if (!dom.confirmationFeedback) return;
+  dom.confirmationFeedback.textContent = message;
+  dom.confirmationFeedback.classList.toggle("is-success", result === "success");
+  dom.confirmationFeedback.classList.toggle("is-incorrect", result === "incorrect");
+}
+
+function clearConfirmationFeedback() {
+  setConfirmationFeedback("Press Space to confirm", "");
+}
+
+function confirmTarget() {
+  const { complete, target } = evaluateTargetMatches();
+  if (complete) {
+    setConfirmationFeedback(`${target.name} confirmed!`, "success");
+    setStatus("Constellation Confirmed");
+    return;
+  }
+
+  gameState.score -= 10;
+  updateScoreUI();
+  setConfirmationFeedback("Not quite — 10 points deducted", "incorrect");
+  setStatus("Incorrect Confirmation · -10");
 }
 
 function updateEnergyUI() {
@@ -2839,6 +2916,7 @@ function resetView() {
   gameState.planisphere.nodes = createPlanisphereNodes(PLANISPHERE_CONFIG.nodes);
   gameState.planisphere.selectedNodeId = null;
   gameState.planisphere.selectionPulse = 0;
+  gameState.score = 0;
   gameState.moves = 0;
   gameState.energy = CONFIG.maxEnergy;
   gameState.energyExhausted = false;
@@ -2848,7 +2926,9 @@ function resetView() {
   clearRotationInputs();
   resolvePlanisphereNodes(gameState.width, gameState.height);
   updateMovesUI();
+  updateScoreUI();
   updateEnergyUI();
+  clearConfirmationFeedback();
   updateSelectionUI(null);
   updateRotationUI();
   if (dom.canvas) {
@@ -2871,6 +2951,12 @@ function handleKeyDown(event) {
   }
 
   const key = event.key;
+  if (event.code === "Space" || key === " ") {
+    event.preventDefault();
+    if (!event.repeat) confirmTarget();
+    return;
+  }
+
   if (key === "Escape" && gameState.planisphere.selectedNodeId !== null) {
     selectNode(null);
     renderFrame();
@@ -3079,6 +3165,7 @@ function init() {
   dom.statusText = document.getElementById("statusText");
   dom.viewportReadout = document.getElementById("viewportReadout");
   dom.fpsReadout = document.getElementById("fpsReadout");
+  dom.hudScore = document.getElementById("hudScore");
   dom.hudMoves = document.getElementById("hudMoves");
   dom.hudEnergy = document.getElementById("hudEnergy");
   dom.hudEnergyCard = document.getElementById("hudEnergyCard");
@@ -3092,6 +3179,8 @@ function init() {
   dom.targetCtx = dom.targetCanvas ? dom.targetCanvas.getContext("2d") : null;
   dom.targetName = document.getElementById("targetName");
   dom.targetMatchCount = document.getElementById("targetMatchCount");
+  dom.targetMatchDetails = document.getElementById("targetMatchDetails");
+  dom.confirmationFeedback = document.getElementById("confirmationFeedback");
   dom.targetBarFill = document.getElementById("targetBarFill");
   dom.targetLegend = document.getElementById("targetLegend");
   dom.btnTargetPrev = document.getElementById("btnTargetPrev");
@@ -3126,6 +3215,7 @@ function init() {
 
   resizeCanvas();
   bindEvents();
+  updateScoreUI();
   updateMovesUI();
   updateEnergyUI();
   updateSelectionUI(null);

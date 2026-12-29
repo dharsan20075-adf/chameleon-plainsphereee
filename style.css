@@ -1509,6 +1509,15 @@ body.is-exhausted .status-dot {
   letter-spacing: 0.035em;
   font-variant-numeric: tabular-nums;
 }
+.confirmation-feedback {
+  min-height: 1em;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 650;
+}
+.confirmation-feedback.is-success { color: #34d399; }
+.confirmation-feedback.is-incorrect { color: #fbbf24; }
 .target-match-details.has-incorrect { color: #fbbf24; }
 .target-match-details.is-complete { color: #34d399; }
 .target-bar-fill.is-complete {
