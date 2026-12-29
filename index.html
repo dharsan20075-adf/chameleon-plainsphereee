@@ -70,6 +70,16 @@
           </div>
         </article>
 
+        <article class="hud-card hud-card-energy" id="hudEnergyCard" data-tone="emerald" data-level="high">
+          <div class="hud-label-row">
+            <span class="hud-label">Energy</span>
+            <span class="energy-count" id="hudEnergy">20 / 20</span>
+          </div>
+          <div class="energy-bar" role="progressbar" id="energyProgress" aria-label="Remaining energy" aria-valuemin="0" aria-valuemax="20" aria-valuenow="20">
+            <div class="energy-bar-fill" id="energyBarFill"></div>
+          </div>
+        </article>
+
         <article class="hud-card" data-tone="violet">
           <span class="hud-label">Score</span>
           <strong class="hud-value" id="hudScore">0000</strong>
@@ -132,6 +142,15 @@
           <canvas id="gameCanvas" aria-label="Chameleon Plainsphere Game Canvas">
             Your browser does not support the HTML5 canvas element.
           </canvas>
+
+          <div class="energy-overlay" id="energyOverlay" role="alertdialog" aria-modal="false" aria-labelledby="energyOverlayTitle" hidden>
+            <div class="energy-overlay-card">
+              <span class="energy-overlay-glyph" aria-hidden="true">&#10022;</span>
+              <h2 id="energyOverlayTitle">Energy Exhausted</h2>
+              <p>Starlight reserves depleted. Recharge the planisphere to continue rotating, shifting, and swapping pigments.</p>
+              <button type="button" class="overlay-cta" id="btnRechargeReset">Recharge &amp; Reset</button>
+            </div>
+          </div>
         </div>
 
         <div class="puzzle-dock">
@@ -194,7 +213,7 @@
 
     <!-- Footer Status Strip -->
     <footer class="hud-footer">
-      <span class="footer-phase">Phase 09 &middot; Pigment Swapping</span>
+      <span class="footer-phase">Phase 10 &middot; Energy Management</span>
       <span class="footer-metrics">
         <span class="footer-fps" id="fpsReadout">-- FPS</span>
         <span class="footer-sep" aria-hidden="true">&middot;</span>

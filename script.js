@@ -1,11 +1,11 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 09: Pigment Swapping
+ * Chameleon Plainsphere — Phase 10: Energy Management
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
- * Supports planisphere rotation (A/D or arrows), node selection by click,
- * pigment shifting (W/S, Up/Down, buttons, wheel), and drag-and-drop pigment
- * swapping between any two nodes without altering other node properties.
+ * Deducts 1 energy point per rotation, pigment shift, or pigment swap,
+ * updates the HUD energy gauge in real time, and blocks further moves
+ * with a recharge prompt once energy is exhausted.
  */
 
 const ACCENTS = {
@@ -485,6 +485,7 @@ const PLANISPHERE_CONFIG = {
   escapementTeeth: 16,
   manualStepRad: (15 * Math.PI) / 180, // 15 deg crisp nudge per tap
   manualRotateSpeed: 1.65, // rad/s smooth continuous rotation when held
+  holdEnergyStepRad: (45 * Math.PI) / 180, // additional energy spent per 45 deg held
   rings: {
     bezel: { radiusRatio: 1.0, rotationSpeed: 0 },
     outer: { radiusRatio: 0.8, rotationSpeed: 0 },
@@ -519,6 +520,7 @@ const CONFIG = {
   shootingStarInterval: [3.8, 8.2],
   fpsSampleWindow: 0.45, // seconds between UI FPS readout updates
   dragThresholdPx: 7, // pointer travel required before click becomes drag-swap
+  maxEnergy: 20, // energy points available per attempt
   colors: {
     skyTop: "#0c1233",
     skyMid: "#080c23",
@@ -545,6 +547,9 @@ const gameState = {
   showGuides: true,
   accentKey: "aurora",
   moves: 0,
+  energy: CONFIG.maxEnergy,
+  energyExhausted: false,
+  holdRotationAccum: 0,
   pulseRipple: 0,
   rafId: null,
   stars: [],
@@ -591,6 +596,12 @@ const dom = {
   viewportReadout: null,
   fpsReadout: null,
   hudMoves: null,
+  hudEnergy: null,
+  hudEnergyCard: null,
+  energyProgress: null,
+  energyBarFill: null,
+  energyOverlay: null,
+  btnRechargeReset: null,
   accentName: null,
   sectorBadge: null,
   selectionReadout: null,
@@ -871,10 +882,10 @@ function updateSelectionUI(node) {
     dom.btnClearSelection.hidden = !node;
   }
   if (dom.btnShiftPrev) {
-    dom.btnShiftPrev.disabled = !node;
+    dom.btnShiftPrev.disabled = !node || gameState.energyExhausted;
   }
   if (dom.btnShiftNext) {
-    dom.btnShiftNext.disabled = !node;
+    dom.btnShiftNext.disabled = !node || gameState.energyExhausted;
   }
 }
 
@@ -882,6 +893,73 @@ function updateMovesUI() {
   if (dom.hudMoves) {
     dom.hudMoves.textContent = String(gameState.moves);
   }
+}
+
+function updateEnergyUI() {
+  const { energy, energyExhausted } = gameState;
+  const max = CONFIG.maxEnergy;
+  const pct = Math.max(0, Math.min(100, (energy / max) * 100));
+  const level = pct <= 20 ? "low" : pct <= 40 ? "warn" : "high";
+
+  if (dom.hudEnergy) {
+    dom.hudEnergy.textContent = `${energy} / ${max}`;
+  }
+  if (dom.hudEnergyCard) {
+    dom.hudEnergyCard.dataset.level = level;
+  }
+  if (dom.energyProgress) {
+    dom.energyProgress.setAttribute("aria-valuenow", String(energy));
+    dom.energyProgress.setAttribute("aria-valuemax", String(max));
+  }
+  if (dom.energyBarFill) {
+    dom.energyBarFill.style.width = `${pct}%`;
+  }
+  if (dom.energyOverlay) {
+    dom.energyOverlay.hidden = !energyExhausted;
+  }
+
+  document.body.classList.toggle("is-exhausted", energyExhausted);
+
+  if (dom.btnRotateCCW) dom.btnRotateCCW.disabled = energyExhausted;
+  if (dom.btnRotateCW) dom.btnRotateCW.disabled = energyExhausted;
+
+  const selected = getSelectedNode();
+  if (dom.btnShiftPrev) dom.btnShiftPrev.disabled = !selected || energyExhausted;
+  if (dom.btnShiftNext) dom.btnShiftNext.disabled = !selected || energyExhausted;
+}
+
+function handleEnergyExhausted() {
+  gameState.energy = 0;
+  gameState.energyExhausted = true;
+  clearRotationInputs();
+  resetDragState();
+  updateEnergyUI();
+  setStatus("Energy Exhausted");
+  renderFrame();
+}
+
+function hasAvailableEnergy(amount = 1) {
+  if (gameState.energyExhausted || gameState.energy < amount) {
+    handleEnergyExhausted();
+    return false;
+  }
+  return true;
+}
+
+function consumeEnergy(amount = 1) {
+  if (!hasAvailableEnergy(amount)) {
+    return false;
+  }
+  gameState.energy = Math.max(0, gameState.energy - amount);
+  updateEnergyUI();
+  if (gameState.energy === 0) {
+    gameState.energyExhausted = true;
+    clearRotationInputs();
+    resetDragState();
+    updateEnergyUI();
+    setStatus("Energy Exhausted");
+  }
+  return true;
 }
 
 /**
@@ -892,6 +970,9 @@ function cycleSelectedPigment(direction) {
   const node = getSelectedNode();
   if (!node) {
     setStatus("Select a node first");
+    return false;
+  }
+  if (!consumeEnergy(1)) {
     return false;
   }
 
@@ -908,7 +989,9 @@ function cycleSelectedPigment(direction) {
   gameState.planisphere.selectionPulse = gameState.paused ? 0 : 1;
   updateMovesUI();
   updateSelectionUI(node);
-  setStatus(`Shifted to ${node.pigmentData.name}`);
+  if (!gameState.energyExhausted) {
+    setStatus(`Shifted to ${node.pigmentData.name}`);
+  }
   renderFrame();
   return true;
 }
@@ -943,12 +1026,17 @@ function swapNodePigments(nodeA, nodeB) {
   const pigmentA = nodeA.pigment;
   const pigmentB = nodeB.pigment;
 
-  nodeA.setPigment(pigmentB);
-  nodeB.setPigment(pigmentA);
-
   if (pigmentA !== pigmentB) {
+    if (!consumeEnergy(1)) {
+      return false;
+    }
+    nodeA.setPigment(pigmentB);
+    nodeB.setPigment(pigmentA);
     gameState.moves += 1;
     updateMovesUI();
+  } else {
+    nodeA.setPigment(pigmentB);
+    nodeB.setPigment(pigmentA);
   }
 
   // Trigger dual swap confirmation rings and crossover light arc
@@ -969,10 +1057,12 @@ function swapNodePigments(nodeA, nodeB) {
     updateSelectionUI(selectedNode);
   }
 
-  if (pigmentA !== pigmentB) {
-    setStatus(`Swapped ${PIGMENTS[pigmentA].name} ⇄ ${PIGMENTS[pigmentB].name}`);
-  } else {
-    setStatus(`Matching ${PIGMENTS[pigmentA].name} pigments`);
+  if (!gameState.energyExhausted) {
+    if (pigmentA !== pigmentB) {
+      setStatus(`Swapped ${PIGMENTS[pigmentA].name} ⇄ ${PIGMENTS[pigmentB].name}`);
+    } else {
+      setStatus(`Matching ${PIGMENTS[pigmentA].name} pigments`);
+    }
   }
 
   renderFrame();
@@ -1042,6 +1132,11 @@ function handleCanvasPointerMove(event) {
     if (!drag.active) {
       const dist = Math.hypot(pt.x - drag.startX, pt.y - drag.startY);
       if (dist >= CONFIG.dragThresholdPx) {
+        if (gameState.energyExhausted) {
+          resetDragState();
+          setStatus("Energy Exhausted");
+          return;
+        }
         drag.active = true;
         setStatus(`Drag ${drag.sourceNode.pigmentData.name} onto another node`);
       }
@@ -1237,10 +1332,19 @@ function clearRotationInputs() {
 }
 
 function updateSimulation(dt) {
-  // Smooth continuous player rotation takes priority even under reduced motion
+  // Smooth continuous player rotation spends 1 energy per 45 deg crossed
   const rotDir = getActiveRotationDirection();
-  if (rotDir !== 0) {
-    applyPlanisphereRotation(rotDir * PLANISPHERE_CONFIG.manualRotateSpeed * dt);
+  if (rotDir !== 0 && !gameState.energyExhausted) {
+    const delta = rotDir * PLANISPHERE_CONFIG.manualRotateSpeed * dt;
+    gameState.holdRotationAccum += Math.abs(delta);
+    applyPlanisphereRotation(delta);
+
+    if (gameState.holdRotationAccum >= PLANISPHERE_CONFIG.holdEnergyStepRad) {
+      gameState.holdRotationAccum -= PLANISPHERE_CONFIG.holdEnergyStepRad;
+      consumeEnergy(1);
+    }
+  } else {
+    gameState.holdRotationAccum = 0;
   }
 
   if (!gameState.prefersReducedMotion) {
@@ -2390,11 +2494,15 @@ function resetView() {
   gameState.planisphere.selectedNodeId = null;
   gameState.planisphere.selectionPulse = 0;
   gameState.moves = 0;
+  gameState.energy = CONFIG.maxEnergy;
+  gameState.energyExhausted = false;
+  gameState.holdRotationAccum = 0;
   gameState.swapEffects = [];
   resetDragState();
   clearRotationInputs();
   resolvePlanisphereNodes(gameState.width, gameState.height);
   updateMovesUI();
+  updateEnergyUI();
   updateSelectionUI(null);
   updateRotationUI();
   if (dom.canvas) {
@@ -2447,16 +2555,27 @@ function handleKeyDown(event) {
 
   // Apply crisp immediate step on initial press (also works while paused)
   if (!event.repeat) {
+    if (!consumeEnergy(1)) {
+      return;
+    }
+    gameState.holdRotationAccum = 0;
     applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
-    setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+    if (!gameState.energyExhausted) {
+      setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+    }
     renderFrame();
   } else if (gameState.paused) {
+    if (!consumeEnergy(1)) {
+      return;
+    }
     applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
     renderFrame();
   }
 
-  if (isLeft) gameState.input.keyLeft = true;
-  if (isRight) gameState.input.keyRight = true;
+  if (!gameState.energyExhausted) {
+    if (isLeft) gameState.input.keyLeft = true;
+    if (isRight) gameState.input.keyRight = true;
+  }
   updateRotationUI();
 }
 
@@ -2490,9 +2609,13 @@ function bindHoldRotateButton(button, inputKey, dir) {
 
   button.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 && event.pointerType === "mouse") return;
-    gameState.input[inputKey] = true;
+    if (!consumeEnergy(1)) return;
+    gameState.holdRotationAccum = 0;
     applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
-    setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+    if (!gameState.energyExhausted) {
+      gameState.input[inputKey] = true;
+      setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+    }
     renderFrame();
   });
 
@@ -2502,8 +2625,11 @@ function bindHoldRotateButton(button, inputKey, dir) {
   button.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
+      if (!consumeEnergy(1)) return;
       applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
-      setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+      if (!gameState.energyExhausted) {
+        setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+      }
       renderFrame();
     }
   });
@@ -2569,6 +2695,9 @@ function bindEvents() {
   if (dom.btnReset) {
     dom.btnReset.addEventListener("click", resetView);
   }
+  if (dom.btnRechargeReset) {
+    dom.btnRechargeReset.addEventListener("click", resetView);
+  }
   if (dom.btnShiftPrev) {
     dom.btnShiftPrev.addEventListener("click", () => cycleSelectedPigment(-1));
   }
@@ -2599,6 +2728,12 @@ function init() {
   dom.viewportReadout = document.getElementById("viewportReadout");
   dom.fpsReadout = document.getElementById("fpsReadout");
   dom.hudMoves = document.getElementById("hudMoves");
+  dom.hudEnergy = document.getElementById("hudEnergy");
+  dom.hudEnergyCard = document.getElementById("hudEnergyCard");
+  dom.energyProgress = document.getElementById("energyProgress");
+  dom.energyBarFill = document.getElementById("energyBarFill");
+  dom.energyOverlay = document.getElementById("energyOverlay");
+  dom.btnRechargeReset = document.getElementById("btnRechargeReset");
   dom.accentName = document.getElementById("accentName");
   dom.sectorBadge = document.getElementById("sectorBadge");
   dom.selectionReadout = document.getElementById("selectionReadout");
@@ -2630,6 +2765,7 @@ function init() {
   resizeCanvas();
   bindEvents();
   updateMovesUI();
+  updateEnergyUI();
   updateSelectionUI(null);
   updateRotationUI();
   setStatus("Rendering Active");
