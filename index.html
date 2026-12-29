@@ -66,7 +66,7 @@
           <span class="hud-label">Sector</span>
           <div class="hud-value-group">
             <strong class="hud-value" id="hudLevel">01</strong>
-            <span class="hud-sub">Nebula Gate</span>
+            <span class="hud-sub" id="hudSectorName">Nebula Gate</span>
           </div>
         </article>
 
@@ -138,19 +138,53 @@
           <span class="sector-badge" id="sectorBadge">Orbit I &middot; 000&deg;</span>
         </div>
 
-        <div class="canvas-frame" aria-label="Game viewport">
-          <canvas id="gameCanvas" aria-label="Chameleon Plainsphere Game Canvas">
-            Your browser does not support the HTML5 canvas element.
-          </canvas>
+        <div class="puzzle-body">
+          <div class="canvas-frame" aria-label="Game viewport">
+            <canvas id="gameCanvas" aria-label="Chameleon Plainsphere Game Canvas">
+              Your browser does not support the HTML5 canvas element.
+            </canvas>
 
-          <div class="energy-overlay" id="energyOverlay" role="alertdialog" aria-modal="false" aria-labelledby="energyOverlayTitle" hidden>
-            <div class="energy-overlay-card">
-              <span class="energy-overlay-glyph" aria-hidden="true">&#10022;</span>
-              <h2 id="energyOverlayTitle">Energy Exhausted</h2>
-              <p>Starlight reserves depleted. Recharge the planisphere to continue rotating, shifting, and swapping pigments.</p>
-              <button type="button" class="overlay-cta" id="btnRechargeReset">Recharge &amp; Reset</button>
+            <div class="energy-overlay" id="energyOverlay" role="alertdialog" aria-modal="false" aria-labelledby="energyOverlayTitle" hidden>
+              <div class="energy-overlay-card">
+                <span class="energy-overlay-glyph" aria-hidden="true">&#10022;</span>
+                <h2 id="energyOverlayTitle">Energy Exhausted</h2>
+                <p>Starlight reserves depleted. Recharge the planisphere to continue rotating, shifting, and swapping pigments.</p>
+                <button type="button" class="overlay-cta" id="btnRechargeReset">Recharge &amp; Reset</button>
+              </div>
             </div>
           </div>
+
+          <!-- Target Constellation Panel -->
+          <aside class="target-panel" aria-label="Target constellation pattern">
+            <div class="target-panel-header">
+              <div class="target-title-group">
+                <span class="target-eyebrow">Target Pattern</span>
+                <h2 class="target-name" id="targetName">Nebula Gate</h2>
+              </div>
+              <div class="target-nav" role="group" aria-label="Switch target pattern">
+                <button type="button" class="target-nav-btn" id="btnTargetPrev" aria-label="Previous target pattern">&#8249;</button>
+                <button type="button" class="target-nav-btn" id="btnTargetNext" aria-label="Next target pattern">&#8250;</button>
+              </div>
+            </div>
+
+            <div class="target-canvas-wrap">
+              <canvas id="targetCanvas" aria-label="Target constellation diagram">
+                Target constellation preview
+              </canvas>
+            </div>
+
+            <div class="target-progress">
+              <div class="target-progress-row">
+                <span class="target-progress-label">Alignment</span>
+                <strong class="target-match-count" id="targetMatchCount">0 / 6</strong>
+              </div>
+              <div class="target-bar">
+                <div class="target-bar-fill" id="targetBarFill"></div>
+              </div>
+            </div>
+
+            <ul class="target-legend" id="targetLegend" aria-label="Required node positions and pigments"></ul>
+          </aside>
         </div>
 
         <div class="puzzle-dock">
@@ -213,7 +247,7 @@
 
     <!-- Footer Status Strip -->
     <footer class="hud-footer">
-      <span class="footer-phase">Phase 10 &middot; Energy Management</span>
+      <span class="footer-phase">Phase 11 &middot; Target Constellations</span>
       <span class="footer-metrics">
         <span class="footer-fps" id="fpsReadout">-- FPS</span>
         <span class="footer-sep" aria-hidden="true">&middot;</span>

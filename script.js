@@ -1,11 +1,11 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 10: Energy Management
+ * Chameleon Plainsphere — Phase 11: Target Constellations
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
- * Deducts 1 energy point per rotation, pigment shift, or pigment swap,
- * updates the HUD energy gauge in real time, and blocks further moves
- * with a recharge prompt once energy is exhausted.
+ * Features target constellation blueprints displayed beside the planisphere
+ * with live ring-angle alignment checking alongside rotation, selection,
+ * pigment shifting, drag-and-drop swapping, and energy management.
  */
 
 const ACCENTS = {
@@ -511,6 +511,115 @@ const PLANISPHERE_CONFIG = {
   ],
 };
 
+/**
+ * Target constellation puzzle patterns defining required node positions
+ * (ring + target angle in degrees) and required pigments.
+ * Edges connect pairs of indices in `requirements` for visual clarity.
+ */
+const TARGET_CONSTELLATIONS = [
+  {
+    id: "nebula-gate",
+    sector: "01",
+    name: "Nebula Gate",
+    requirements: [
+      { ring: "outer", angleDeg: 0, pigment: "amber" },
+      { ring: "outer", angleDeg: 90, pigment: "azure" },
+      { ring: "outer", angleDeg: 180, pigment: "emerald" },
+      { ring: "outer", angleDeg: 270, pigment: "ruby" },
+      { ring: "inner", angleDeg: 0, pigment: "magenta" },
+      { ring: "inner", angleDeg: 180, pigment: "amethyst" },
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 0],
+      [0, 4],
+      [2, 5],
+      [4, 5],
+    ],
+  },
+  {
+    id: "solar-crown",
+    sector: "02",
+    name: "Solar Crown",
+    requirements: [
+      { ring: "outer", angleDeg: 0, pigment: "ruby" },
+      { ring: "outer", angleDeg: 45, pigment: "amber" },
+      { ring: "outer", angleDeg: 90, pigment: "ruby" },
+      { ring: "outer", angleDeg: 180, pigment: "emerald" },
+      { ring: "outer", angleDeg: 225, pigment: "azure" },
+      { ring: "outer", angleDeg: 270, pigment: "emerald" },
+      { ring: "inner", angleDeg: 90, pigment: "amber" },
+      { ring: "inner", angleDeg: 270, pigment: "azure" },
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 6],
+      [6, 0],
+      [3, 4],
+      [4, 5],
+      [5, 7],
+      [7, 3],
+    ],
+  },
+  {
+    id: "emerald-lyre",
+    sector: "03",
+    name: "Emerald Lyre",
+    requirements: [
+      { ring: "outer", angleDeg: 45, pigment: "emerald" },
+      { ring: "outer", angleDeg: 135, pigment: "azure" },
+      { ring: "outer", angleDeg: 225, pigment: "emerald" },
+      { ring: "outer", angleDeg: 315, pigment: "amethyst" },
+      { ring: "inner", angleDeg: 0, pigment: "emerald" },
+      { ring: "inner", angleDeg: 90, pigment: "magenta" },
+      { ring: "inner", angleDeg: 180, pigment: "emerald" },
+      { ring: "inner", angleDeg: 270, pigment: "amber" },
+    ],
+    edges: [
+      [0, 4],
+      [4, 3],
+      [1, 6],
+      [6, 2],
+      [4, 5],
+      [5, 6],
+      [6, 7],
+      [7, 4],
+    ],
+  },
+  {
+    id: "prism-nova",
+    sector: "04",
+    name: "Prism Nova",
+    requirements: [
+      { ring: "outer", angleDeg: 0, pigment: "ruby" },
+      { ring: "outer", angleDeg: 45, pigment: "amber" },
+      { ring: "outer", angleDeg: 90, pigment: "emerald" },
+      { ring: "outer", angleDeg: 135, pigment: "azure" },
+      { ring: "outer", angleDeg: 180, pigment: "amethyst" },
+      { ring: "outer", angleDeg: 225, pigment: "magenta" },
+      { ring: "outer", angleDeg: 270, pigment: "amber" },
+      { ring: "outer", angleDeg: 315, pigment: "azure" },
+      { ring: "inner", angleDeg: 0, pigment: "magenta" },
+      { ring: "inner", angleDeg: 90, pigment: "ruby" },
+      { ring: "inner", angleDeg: 180, pigment: "emerald" },
+      { ring: "inner", angleDeg: 270, pigment: "amethyst" },
+    ],
+    edges: [
+      [0, 8],
+      [8, 9],
+      [2, 9],
+      [9, 10],
+      [4, 10],
+      [10, 11],
+      [6, 11],
+      [11, 8],
+    ],
+  },
+];
+
 const CONFIG = {
   maxDeltaTime: 0.05,
   baseStarCount: 185,
@@ -521,6 +630,7 @@ const CONFIG = {
   fpsSampleWindow: 0.45, // seconds between UI FPS readout updates
   dragThresholdPx: 7, // pointer travel required before click becomes drag-swap
   maxEnergy: 20, // energy points available per attempt
+  targetAngleToleranceDeg: 14, // angular tolerance when checking target alignment
   colors: {
     skyTop: "#0c1233",
     skyMid: "#080c23",
@@ -550,6 +660,7 @@ const gameState = {
   energy: CONFIG.maxEnergy,
   energyExhausted: false,
   holdRotationAccum: 0,
+  targetIndex: 0,
   pulseRipple: 0,
   rafId: null,
   stars: [],
@@ -602,6 +713,16 @@ const dom = {
   energyBarFill: null,
   energyOverlay: null,
   btnRechargeReset: null,
+  hudLevel: null,
+  hudSectorName: null,
+  targetCanvas: null,
+  targetCtx: null,
+  targetName: null,
+  targetMatchCount: null,
+  targetBarFill: null,
+  targetLegend: null,
+  btnTargetPrev: null,
+  btnTargetNext: null,
   accentName: null,
   sectorBadge: null,
   selectionReadout: null,
@@ -764,7 +885,230 @@ function resizeCanvas() {
     dom.viewportReadout.textContent = `${width} × ${height}`;
   }
 
+  resizeTargetCanvas();
   renderFrame();
+}
+
+function getCurrentTarget() {
+  return TARGET_CONSTELLATIONS[gameState.targetIndex] || TARGET_CONSTELLATIONS[0];
+}
+
+function angularDistanceDeg(a, b) {
+  const diff = Math.abs((((a - b) % 360) + 540) % 360 - 180);
+  return diff;
+}
+
+/**
+ * Evaluates each required slot of the active target constellation against the
+ * live rotated planisphere nodes. Returns match details for UI and preview rendering.
+ */
+function evaluateTargetMatches() {
+  const target = getCurrentTarget();
+  const nodes = gameState.planisphere.nodes || [];
+  const results = target.requirements.map((req) => {
+    let matchedNode = null;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (node.ring !== req.ring) continue;
+      const nodeDeg = normalizeDegrees(node.angleRad);
+      if (angularDistanceDeg(nodeDeg, req.angleDeg) <= CONFIG.targetAngleToleranceDeg) {
+        if (node.pigment === req.pigment) {
+          matchedNode = node;
+          break;
+        }
+      }
+    }
+    return {
+      ...req,
+      matched: Boolean(matchedNode),
+      matchedNode,
+    };
+  });
+
+  const matchedCount = results.filter((r) => r.matched).length;
+  return {
+    target,
+    results,
+    matchedCount,
+    total: results.length,
+  };
+}
+
+function resizeTargetCanvas() {
+  if (!dom.targetCanvas || !dom.targetCtx) return;
+  const rect = dom.targetCanvas.getBoundingClientRect();
+  const size = Math.max(80, Math.floor(Math.min(rect.width || 180, rect.height || 180)));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  dom.targetCanvas.width = Math.floor(size * dpr);
+  dom.targetCanvas.height = Math.floor(size * dpr);
+  dom.targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  renderTargetPanel();
+}
+
+function renderTargetPanel() {
+  const { target, results, matchedCount, total } = evaluateTargetMatches();
+
+  if (dom.targetName) {
+    dom.targetName.textContent = target.name;
+  }
+  if (dom.hudLevel) {
+    dom.hudLevel.textContent = target.sector;
+  }
+  if (dom.hudSectorName) {
+    dom.hudSectorName.textContent = target.name;
+  }
+  if (dom.targetMatchCount) {
+    dom.targetMatchCount.textContent = `${matchedCount} / ${total}`;
+  }
+  if (dom.targetBarFill) {
+    dom.targetBarFill.style.width = `${total > 0 ? (matchedCount / total) * 100 : 0}%`;
+  }
+
+  // Render crisp target legend chips
+  if (dom.targetLegend) {
+    const html = results
+      .map((item) => {
+        const pigment = PIGMENTS[item.pigment] || PIGMENTS.azure;
+        const ringShort = item.ring === "inner" ? "IN" : "OUT";
+        const degText = `${Math.round(item.angleDeg)}°`;
+        const cls = item.matched ? "target-chip is-matched" : "target-chip";
+        return `<li class="${cls}" style="--chip-color: ${pigment.hex}" title="${ringShort} ${degText} — ${pigment.name}"><span class="target-chip-dot" aria-hidden="true"></span><span class="target-chip-text">${ringShort} ${degText}</span></li>`;
+      })
+      .join("");
+    if (dom.targetLegend.dataset.lastHtml !== html) {
+      dom.targetLegend.innerHTML = html;
+      dom.targetLegend.dataset.lastHtml = html;
+    }
+  }
+
+  // Draw mini target constellation diagram
+  const ctx = dom.targetCtx;
+  const canvas = dom.targetCanvas;
+  if (!ctx || !canvas) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = canvas.width / dpr;
+  const h = canvas.height / dpr;
+  if (w <= 0 || h <= 0) return;
+
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const bezelR = Math.min(w, h) * 0.43;
+  const outerR = bezelR * 0.84;
+  const innerR = bezelR * 0.5;
+  const accent = getAccent();
+
+  // Concentric guide rings
+  ctx.save();
+  ctx.strokeStyle = "rgba(190, 205, 255, 0.14)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, bezelR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = `rgba(${accent.primaryRgb}, 0.28)`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = `rgba(${accent.secondaryRgb}, 0.26)`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Crosshair ticks
+  ctx.strokeStyle = "rgba(190, 205, 255, 0.08)";
+  ctx.beginPath();
+  ctx.moveTo(cx - bezelR, cy);
+  ctx.lineTo(cx + bezelR, cy);
+  ctx.moveTo(cx, cy - bezelR);
+  ctx.lineTo(cx, cy + bezelR);
+  ctx.stroke();
+
+  // Center star marker
+  drawSparkStar(ctx, cx, cy, 4.5, "rgba(255, 255, 255, 0.45)");
+
+  // Resolve coordinates for each required slot
+  const pts = results.map((req) => {
+    const r = req.ring === "inner" ? innerR : outerR;
+    const rad = (req.angleDeg * Math.PI) / 180;
+    return {
+      ...req,
+      x: cx + Math.cos(rad) * r,
+      y: cy + Math.sin(rad) * r,
+    };
+  });
+
+  // Constellation edges connecting required positions
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < target.edges.length; i++) {
+    const [aIdx, bIdx] = target.edges[i];
+    const a = pts[aIdx];
+    const b = pts[bIdx];
+    if (!a || !b) continue;
+    const bothMatched = a.matched && b.matched;
+    const pA = PIGMENTS[a.pigment] || PIGMENTS.azure;
+    const pB = PIGMENTS[b.pigment] || PIGMENTS.azure;
+
+    const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+    grad.addColorStop(0, bothMatched ? "rgba(52, 211, 153, 0.9)" : `rgba(${pA.rgb}, 0.5)`);
+    grad.addColorStop(1, bothMatched ? "rgba(52, 211, 153, 0.9)" : `rgba(${pB.rgb}, 0.5)`);
+    ctx.strokeStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+
+  // Draw required colored target nodes with symbols
+  const nodeR = Math.max(6.5, Math.min(9.5, bezelR * 0.11));
+  for (let i = 0; i < pts.length; i++) {
+    const pt = pts[i];
+    const pigment = PIGMENTS[pt.pigment] || PIGMENTS.azure;
+
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+
+    if (pt.matched) {
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 1.8;
+      ctx.shadowColor = "#34d399";
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(0, 0, nodeR + 3.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+
+    const fill = ctx.createRadialGradient(-nodeR * 0.3, -nodeR * 0.3, 1, 0, 0, nodeR);
+    fill.addColorStop(0, pigment.light);
+    fill.addColorStop(0.5, pigment.hex);
+    fill.addColorStop(1, pigment.dark);
+
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(0, 0, nodeR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = pt.matched ? "#ffffff" : "rgba(255, 255, 255, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    drawPigmentSymbol(ctx, pigment.symbol, nodeR * 0.52);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function cycleTargetPattern(direction) {
+  const count = TARGET_CONSTELLATIONS.length;
+  gameState.targetIndex = (gameState.targetIndex + direction + count) % count;
+  renderTargetPanel();
+  setStatus(`Target: ${getCurrentTarget().name}`);
 }
 
 function spawnShootingStar() {
@@ -2366,6 +2710,8 @@ function renderFrame() {
   for (let i = 0; i < RENDER_LAYERS.length; i++) {
     RENDER_LAYERS[i](ctx, gameState, accent);
   }
+
+  renderTargetPanel();
 }
 
 /* =========================================================
@@ -2686,6 +3032,12 @@ function bindEvents() {
   bindHoldRotateButton(dom.btnRotateCCW, "btnLeft", -1);
   bindHoldRotateButton(dom.btnRotateCW, "btnRight", 1);
 
+  if (dom.btnTargetPrev) {
+    dom.btnTargetPrev.addEventListener("click", () => cycleTargetPattern(-1));
+  }
+  if (dom.btnTargetNext) {
+    dom.btnTargetNext.addEventListener("click", () => cycleTargetPattern(1));
+  }
   if (dom.btnGuides) {
     dom.btnGuides.addEventListener("click", toggleGuides);
   }
@@ -2734,6 +3086,16 @@ function init() {
   dom.energyBarFill = document.getElementById("energyBarFill");
   dom.energyOverlay = document.getElementById("energyOverlay");
   dom.btnRechargeReset = document.getElementById("btnRechargeReset");
+  dom.hudLevel = document.getElementById("hudLevel");
+  dom.hudSectorName = document.getElementById("hudSectorName");
+  dom.targetCanvas = document.getElementById("targetCanvas");
+  dom.targetCtx = dom.targetCanvas ? dom.targetCanvas.getContext("2d") : null;
+  dom.targetName = document.getElementById("targetName");
+  dom.targetMatchCount = document.getElementById("targetMatchCount");
+  dom.targetBarFill = document.getElementById("targetBarFill");
+  dom.targetLegend = document.getElementById("targetLegend");
+  dom.btnTargetPrev = document.getElementById("btnTargetPrev");
+  dom.btnTargetNext = document.getElementById("btnTargetNext");
   dom.accentName = document.getElementById("accentName");
   dom.sectorBadge = document.getElementById("sectorBadge");
   dom.selectionReadout = document.getElementById("selectionReadout");
