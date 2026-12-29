@@ -119,8 +119,10 @@
             <span class="divider-line"></span>
           </div>
           <div class="selection-readout" id="selectionReadout" role="status" aria-live="polite">
+            <button type="button" class="shift-btn" id="btnShiftPrev" aria-label="Previous pigment (S or Down Arrow)" title="Previous pigment (S / ↓)" disabled>&#9664;</button>
             <span class="selection-swatch" id="selectedPigmentSwatch" aria-hidden="true"></span>
             <span class="selection-text" id="selectedNodeLabel">No node selected</span>
+            <button type="button" class="shift-btn" id="btnShiftNext" aria-label="Next pigment (W or Up Arrow)" title="Next pigment (W / ↑)" disabled>&#9654;</button>
             <button type="button" class="selection-clear" id="btnClearSelection" aria-label="Clear selected node" hidden>&times;</button>
           </div>
           <span class="sector-badge" id="sectorBadge">Orbit I &middot; 000&deg;</span>
@@ -192,7 +194,7 @@
 
     <!-- Footer Status Strip -->
     <footer class="hud-footer">
-      <span class="footer-phase">Phase 07 &middot; Planisphere Rotation</span>
+      <span class="footer-phase">Phase 08 &middot; Pigment Shifting</span>
       <span class="footer-metrics">
         <span class="footer-fps" id="fpsReadout">-- FPS</span>
         <span class="footer-sep" aria-hidden="true">&middot;</span>

@@ -1,11 +1,11 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 07: Planisphere Rotation
+ * Chameleon Plainsphere — Phase 08: Pigment Shifting
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
- * Renders the celestial sky, branching constellations, rotating circular
- * planisphere controlled via A/D or Left/Right arrow keys (and dock buttons),
- * consistent real-time node position updates, and PigmentNode selection.
+ * Supports rotating the planisphere (A/D or Left/Right), selecting nodes by
+ * click, and cycling the selected node's pigment forward/backward via W/S,
+ * Up/Down arrows, mouse wheel, or the pigment-shift buttons.
  */
 
 const ACCENTS = {
@@ -543,6 +543,7 @@ const gameState = {
   paused: false,
   showGuides: true,
   accentKey: "aurora",
+  moves: 0,
   pulseRipple: 0,
   rafId: null,
   stars: [],
@@ -576,11 +577,14 @@ const dom = {
   statusText: null,
   viewportReadout: null,
   fpsReadout: null,
+  hudMoves: null,
   accentName: null,
   sectorBadge: null,
   selectionReadout: null,
   selectedPigmentSwatch: null,
   selectedNodeLabel: null,
+  btnShiftPrev: null,
+  btnShiftNext: null,
   btnClearSelection: null,
   btnRotateCCW: null,
   btnRotateCW: null,
@@ -853,6 +857,47 @@ function updateSelectionUI(node) {
   if (dom.btnClearSelection) {
     dom.btnClearSelection.hidden = !node;
   }
+  if (dom.btnShiftPrev) {
+    dom.btnShiftPrev.disabled = !node;
+  }
+  if (dom.btnShiftNext) {
+    dom.btnShiftNext.disabled = !node;
+  }
+}
+
+function updateMovesUI() {
+  if (dom.hudMoves) {
+    dom.hudMoves.textContent = String(gameState.moves);
+  }
+}
+
+/**
+ * Cycles the currently selected node's pigment forward (+1) or backward (-1)
+ * through the high-contrast PIGMENT_KEYS wheel, updating HUD and canvas state.
+ */
+function cycleSelectedPigment(direction) {
+  const node = getSelectedNode();
+  if (!node) {
+    setStatus("Select a node first");
+    return false;
+  }
+
+  const currentIdx = PIGMENT_KEYS.indexOf(node.pigment);
+  const baseIdx = currentIdx >= 0 ? currentIdx : 0;
+  const nextIdx = (baseIdx + direction + PIGMENT_KEYS.length) % PIGMENT_KEYS.length;
+  const nextPigmentKey = PIGMENT_KEYS[nextIdx];
+
+  if (!node.setPigment(nextPigmentKey)) {
+    return false;
+  }
+
+  gameState.moves += 1;
+  gameState.planisphere.selectionPulse = gameState.paused ? 0 : 1;
+  updateMovesUI();
+  updateSelectionUI(node);
+  setStatus(`Shifted to ${node.pigmentData.name}`);
+  renderFrame();
+  return true;
 }
 
 function selectNode(node) {
@@ -1999,8 +2044,10 @@ function resetView() {
   gameState.planisphere.nodes = createPlanisphereNodes(PLANISPHERE_CONFIG.nodes);
   gameState.planisphere.selectedNodeId = null;
   gameState.planisphere.selectionPulse = 0;
+  gameState.moves = 0;
   clearRotationInputs();
   resolvePlanisphereNodes(gameState.width, gameState.height);
+  updateMovesUI();
   updateSelectionUI(null);
   updateRotationUI();
   if (dom.canvas) {
@@ -2026,6 +2073,17 @@ function handleKeyDown(event) {
   if (key === "Escape" && gameState.planisphere.selectedNodeId !== null) {
     selectNode(null);
     renderFrame();
+    return;
+  }
+
+  // W / Up Arrow shifts pigment forward; S / Down Arrow shifts backward
+  const isShiftForward = key === "w" || key === "W" || key === "ArrowUp";
+  const isShiftBackward = key === "s" || key === "S" || key === "ArrowDown";
+  if (isShiftForward || isShiftBackward) {
+    if (key === "ArrowUp" || key === "ArrowDown") {
+      event.preventDefault();
+    }
+    cycleSelectedPigment(isShiftForward ? 1 : -1);
     return;
   }
 
@@ -2114,6 +2172,15 @@ function bindEvents() {
     dom.canvas.addEventListener("pointermove", handleCanvasPointerMove);
     dom.canvas.addEventListener("pointerleave", handleCanvasPointerLeave);
     dom.canvas.addEventListener("click", handleCanvasClick);
+    dom.canvas.addEventListener(
+      "wheel",
+      (event) => {
+        if (!getSelectedNode() || event.deltaY === 0) return;
+        event.preventDefault();
+        cycleSelectedPigment(event.deltaY < 0 ? 1 : -1);
+      },
+      { passive: false }
+    );
   }
 
   if (typeof ResizeObserver === "function" && dom.canvas) {
@@ -2149,6 +2216,12 @@ function bindEvents() {
   if (dom.btnReset) {
     dom.btnReset.addEventListener("click", resetView);
   }
+  if (dom.btnShiftPrev) {
+    dom.btnShiftPrev.addEventListener("click", () => cycleSelectedPigment(-1));
+  }
+  if (dom.btnShiftNext) {
+    dom.btnShiftNext.addEventListener("click", () => cycleSelectedPigment(1));
+  }
   if (dom.btnClearSelection) {
     dom.btnClearSelection.addEventListener("click", () => {
       selectNode(null);
@@ -2172,11 +2245,14 @@ function init() {
   dom.statusText = document.getElementById("statusText");
   dom.viewportReadout = document.getElementById("viewportReadout");
   dom.fpsReadout = document.getElementById("fpsReadout");
+  dom.hudMoves = document.getElementById("hudMoves");
   dom.accentName = document.getElementById("accentName");
   dom.sectorBadge = document.getElementById("sectorBadge");
   dom.selectionReadout = document.getElementById("selectionReadout");
   dom.selectedPigmentSwatch = document.getElementById("selectedPigmentSwatch");
   dom.selectedNodeLabel = document.getElementById("selectedNodeLabel");
+  dom.btnShiftPrev = document.getElementById("btnShiftPrev");
+  dom.btnShiftNext = document.getElementById("btnShiftNext");
   dom.btnClearSelection = document.getElementById("btnClearSelection");
   dom.btnRotateCCW = document.getElementById("btnRotateCCW");
   dom.btnRotateCW = document.getElementById("btnRotateCW");
@@ -2200,6 +2276,8 @@ function init() {
 
   resizeCanvas();
   bindEvents();
+  updateMovesUI();
+  updateSelectionUI(null);
   updateRotationUI();
   setStatus("Rendering Active");
   startLoop();

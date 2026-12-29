@@ -686,9 +686,40 @@ body.is-paused .status-dot {
   display: none;
 }
 
-.selection-clear:focus-visible {
+.selection-clear:focus-visible,
+.shift-btn:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 1px;
+}
+
+.shift-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgba(190, 205, 255, 0.22);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-size: 0.56rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease, transform 0.15s ease;
+}
+
+.shift-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: var(--selected-color);
+  transform: scale(1.08);
+}
+
+.shift-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.shift-btn:disabled {
+  opacity: 0.28;
+  cursor: default;
 }
 
 .sector-badge {
