@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chameleon Plainsphere</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="game-shell">
+    <header class="hud-bar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Chameleon Plainsphere</h1>
+      </div>
+      <div class="status-pill" id="statusPill">Canvas Ready</div>
+    </header>
+
+    <section class="canvas-frame" aria-label="Game viewport">
+      <canvas id="gameCanvas" aria-label="Chameleon Plainsphere Game Canvas">
+        Your browser does not support the HTML5 canvas element.
+      </canvas>
+    </section>
+
+    <footer class="hud-footer">
+      <span>Phase 1 &middot; Project Initialization</span>
+      <span id="viewportReadout">-- &times; --</span>
+    </footer>
+  </main>
+
+  <script src="script.js" defer></script>
+</body>
+</html>
