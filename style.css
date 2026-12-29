@@ -367,6 +367,7 @@ body.is-paused .status-dot {
 /* HUD Metrics Row */
 .hud-panel {
   display: grid;
+  grid-template-columns: 1.35fr repeat(4, 1fr);
   grid-template-columns: 1.25fr 1.2fr repeat(4, 1fr);
   gap: 10px;
   flex-shrink: 0;
@@ -816,6 +817,7 @@ body.is-exhausted .status-dot {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
+  width: 100%;
   border-radius: var(--radius-lg);
   overflow: hidden;
   background: var(--surface-board);
@@ -1305,6 +1307,8 @@ body.is-exhausted .status-dot {
     grid-template-columns: repeat(3, 1fr);
   }
 
+  .hud-card:first-child {
+    grid-column: span 2;
   .puzzle-body {
     flex-direction: column;
   }
@@ -1394,7 +1398,12 @@ body.is-exhausted .status-dot {
     padding: 8px 11px;
   }
 
+  .hud-card:first-child {
+    grid-column: span 2;
+  }
+
   .hud-card-stars {
+    grid-column: span 2;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
@@ -1488,4 +1497,34 @@ body.is-exhausted .status-dot {
   .status-pill {
     transition: none !important;
   }
+}
+
+
+/* Phase 12 — explicit constellation match states */
+.target-match-details {
+  margin-top: 7px;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.035em;
+  font-variant-numeric: tabular-nums;
+}
+.target-match-details.has-incorrect { color: #fbbf24; }
+.target-match-details.is-complete { color: #34d399; }
+.target-bar-fill.is-complete {
+  background: linear-gradient(90deg, #34d399, #38bdf8);
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.55);
+}
+.target-chip.is-correct {
+  border-color: rgba(52, 211, 153, 0.6);
+  background: rgba(16, 185, 129, 0.13);
+}
+.target-chip.is-incorrect {
+  border-color: rgba(251, 191, 36, 0.7);
+  background: rgba(245, 158, 11, 0.13);
+}
+.target-chip.is-missing { opacity: 0.58; }
+.target-chip.is-correct .target-chip-dot { background: #34d399; }
+.target-chip.is-incorrect .target-chip-dot { background: #fbbf24; }
+.target-chip.is-missing .target-chip-dot { background: #8a95c2; }
 }
