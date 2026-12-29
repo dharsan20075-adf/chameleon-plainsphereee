@@ -1,11 +1,11 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 06: Node Selection
+ * Chameleon Plainsphere — Phase 07: Planisphere Rotation
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
  * Renders the celestial sky, branching constellations, rotating circular
- * planisphere, central astrolabe mechanism, and interactive PigmentNode
- * selection with tether highlighting, floating callouts, and HUD pigment readout.
+ * planisphere controlled via A/D or Left/Right arrow keys (and dock buttons),
+ * consistent real-time node position updates, and PigmentNode selection.
  */
 
 const ACCENTS = {
@@ -483,11 +483,13 @@ const PLANISPHERE_CONFIG = {
   maxRadius: 270,
   bezelTicks: 72,
   escapementTeeth: 16,
+  manualStepRad: (15 * Math.PI) / 180, // 15 deg crisp nudge per tap
+  manualRotateSpeed: 1.65, // rad/s smooth continuous rotation when held
   rings: {
-    bezel: { radiusRatio: 1.0, rotationSpeed: 0.018 },
-    outer: { radiusRatio: 0.8, rotationSpeed: 0.13 },
-    inner: { radiusRatio: 0.5, rotationSpeed: -0.21 },
-    core: { radiusRatio: 0.25, rotationSpeed: 0.34 },
+    bezel: { radiusRatio: 1.0, rotationSpeed: 0 },
+    outer: { radiusRatio: 0.8, rotationSpeed: 0 },
+    inner: { radiusRatio: 0.5, rotationSpeed: 0 },
+    core: { radiusRatio: 0.25, rotationSpeed: 0.22 },
   },
   nodes: [
     // Outer orbit ring (8 reusable PigmentNode blueprints)
@@ -559,6 +561,12 @@ const gameState = {
     selectionPulse: 0,
     resolvedNodes: [],
   },
+  input: {
+    keyLeft: false,
+    keyRight: false,
+    btnLeft: false,
+    btnRight: false,
+  },
 };
 
 const dom = {
@@ -574,6 +582,8 @@ const dom = {
   selectedPigmentSwatch: null,
   selectedNodeLabel: null,
   btnClearSelection: null,
+  btnRotateCCW: null,
+  btnRotateCW: null,
   btnGuides: null,
   btnPause: null,
   pauseLabel: null,
@@ -928,11 +938,73 @@ function handleCanvasClick(event) {
   renderFrame();
 }
 
+function normalizeDegrees(rad) {
+  const deg = ((rad * 180) / Math.PI) % 360;
+  return (deg + 360) % 360;
+}
+
+function formatRotationDegrees(rad) {
+  const rounded = Math.round(normalizeDegrees(rad)) % 360;
+  return `${String(rounded).padStart(3, "0")}°`;
+}
+
+function getActiveRotationDirection() {
+  const left = gameState.input.keyLeft || gameState.input.btnLeft;
+  const right = gameState.input.keyRight || gameState.input.btnRight;
+  return (right ? 1 : 0) - (left ? 1 : 0);
+}
+
+function updateRotationUI() {
+  const dir = getActiveRotationDirection();
+  if (dom.btnRotateCCW) {
+    dom.btnRotateCCW.classList.toggle("is-active", dir < 0);
+  }
+  if (dom.btnRotateCW) {
+    dom.btnRotateCW.classList.toggle("is-active", dir > 0);
+  }
+  if (dom.sectorBadge) {
+    const prefix = gameState.paused ? "Paused" : "Orbit I";
+    dom.sectorBadge.textContent = `${prefix} · ${formatRotationDegrees(gameState.planisphere.outerAngle)}`;
+  }
+}
+
+/**
+ * Rotates the planisphere structure consistently (bezel, outer ring, inner ring,
+ * and coupled core gear) and immediately recomputes all node screen positions.
+ */
+function applyPlanisphereRotation(deltaRad) {
+  if (!deltaRad) return;
+  const { planisphere } = gameState;
+  planisphere.bezelAngle += deltaRad;
+  planisphere.outerAngle += deltaRad;
+  planisphere.innerAngle += deltaRad;
+  planisphere.coreAngle += deltaRad * 1.5;
+
+  if (gameState.width > 0 && gameState.height > 0) {
+    resolvePlanisphereNodes(gameState.width, gameState.height);
+  }
+  updateRotationUI();
+}
+
+function clearRotationInputs() {
+  gameState.input.keyLeft = false;
+  gameState.input.keyRight = false;
+  gameState.input.btnLeft = false;
+  gameState.input.btnRight = false;
+  updateRotationUI();
+}
+
 function updateSimulation(dt) {
+  // Smooth continuous player rotation takes priority even under reduced motion
+  const rotDir = getActiveRotationDirection();
+  if (rotDir !== 0) {
+    applyPlanisphereRotation(rotDir * PLANISPHERE_CONFIG.manualRotateSpeed * dt);
+  }
+
   if (!gameState.prefersReducedMotion) {
     gameState.time += dt;
 
-    // Advance rotating planisphere rings
+    // Keep central escapement core gently alive without drifting player-set node angles
     const { rings } = PLANISPHERE_CONFIG;
     gameState.planisphere.bezelAngle += rings.bezel.rotationSpeed * dt;
     gameState.planisphere.outerAngle += rings.outer.rotationSpeed * dt;
@@ -1899,7 +1971,7 @@ function togglePause() {
     dom.pauseLabel.textContent = gameState.paused ? "Resume" : "Pause";
   }
   if (dom.sectorBadge) {
-    dom.sectorBadge.textContent = gameState.paused ? "Orbit I · Paused" : "Orbit I · Ready";
+    updateRotationUI();
   }
 
   if (gameState.paused) {
@@ -1927,7 +1999,10 @@ function resetView() {
   gameState.planisphere.nodes = createPlanisphereNodes(PLANISPHERE_CONFIG.nodes);
   gameState.planisphere.selectedNodeId = null;
   gameState.planisphere.selectionPulse = 0;
+  clearRotationInputs();
+  resolvePlanisphereNodes(gameState.width, gameState.height);
   updateSelectionUI(null);
+  updateRotationUI();
   if (dom.canvas) {
     dom.canvas.style.cursor = "default";
   }
@@ -1936,8 +2011,104 @@ function resetView() {
   renderFrame();
 }
 
+function isEditableTarget(target) {
+  if (!target) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
+function handleKeyDown(event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || isEditableTarget(event.target)) {
+    return;
+  }
+
+  const key = event.key;
+  if (key === "Escape" && gameState.planisphere.selectedNodeId !== null) {
+    selectNode(null);
+    renderFrame();
+    return;
+  }
+
+  const isLeft = key === "a" || key === "A" || key === "ArrowLeft";
+  const isRight = key === "d" || key === "D" || key === "ArrowRight";
+
+  if (!isLeft && !isRight) return;
+
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    event.preventDefault();
+  }
+
+  const dir = isRight ? 1 : -1;
+
+  // Apply crisp immediate step on initial press (also works while paused)
+  if (!event.repeat) {
+    applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
+    setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+    renderFrame();
+  } else if (gameState.paused) {
+    applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
+    renderFrame();
+  }
+
+  if (isLeft) gameState.input.keyLeft = true;
+  if (isRight) gameState.input.keyRight = true;
+  updateRotationUI();
+}
+
+function handleKeyUp(event) {
+  const key = event.key;
+  let changed = false;
+
+  if (key === "a" || key === "A" || key === "ArrowLeft") {
+    gameState.input.keyLeft = false;
+    changed = true;
+  }
+  if (key === "d" || key === "D" || key === "ArrowRight") {
+    gameState.input.keyRight = false;
+    changed = true;
+  }
+
+  if (changed) {
+    updateRotationUI();
+  }
+}
+
+function bindHoldRotateButton(button, inputKey, dir) {
+  if (!button) return;
+
+  const stopHold = () => {
+    if (gameState.input[inputKey]) {
+      gameState.input[inputKey] = false;
+      updateRotationUI();
+    }
+  };
+
+  button.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    gameState.input[inputKey] = true;
+    applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
+    setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+    renderFrame();
+  });
+
+  button.addEventListener("pointerup", stopHold);
+  button.addEventListener("pointerleave", stopHold);
+  button.addEventListener("pointercancel", stopHold);
+  button.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      applyPlanisphereRotation(dir * PLANISPHERE_CONFIG.manualStepRad);
+      setStatus(dir > 0 ? "Rotating Clockwise" : "Rotating Counterclockwise");
+      renderFrame();
+    }
+  });
+}
+
 function bindEvents() {
   window.addEventListener("resize", resizeCanvas);
+  window.addEventListener("blur", clearRotationInputs);
+  window.addEventListener("keydown", handleKeyDown);
+  window.addEventListener("keyup", handleKeyUp);
 
   if (dom.canvas) {
     dom.canvas.addEventListener("pointermove", handleCanvasPointerMove);
@@ -1952,6 +2123,7 @@ function bindEvents() {
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
+      clearRotationInputs();
       stopLoop();
     } else if (gameState.running && !gameState.paused) {
       gameState.lastTimestamp = 0;
@@ -1964,6 +2136,9 @@ function bindEvents() {
       setAccent(orb.dataset.accent);
     });
   });
+
+  bindHoldRotateButton(dom.btnRotateCCW, "btnLeft", -1);
+  bindHoldRotateButton(dom.btnRotateCW, "btnRight", 1);
 
   if (dom.btnGuides) {
     dom.btnGuides.addEventListener("click", toggleGuides);
@@ -1980,13 +2155,6 @@ function bindEvents() {
       renderFrame();
     });
   }
-
-  window.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && gameState.planisphere.selectedNodeId !== null) {
-      selectNode(null);
-      renderFrame();
-    }
-  });
 
   const handleMotionChange = (event) => {
     gameState.prefersReducedMotion = event.matches;
@@ -2010,6 +2178,8 @@ function init() {
   dom.selectedPigmentSwatch = document.getElementById("selectedPigmentSwatch");
   dom.selectedNodeLabel = document.getElementById("selectedNodeLabel");
   dom.btnClearSelection = document.getElementById("btnClearSelection");
+  dom.btnRotateCCW = document.getElementById("btnRotateCCW");
+  dom.btnRotateCW = document.getElementById("btnRotateCW");
   dom.btnGuides = document.getElementById("btnGuides");
   dom.btnPause = document.getElementById("btnPause");
   dom.pauseLabel = document.getElementById("pauseLabel");
@@ -2030,6 +2200,7 @@ function init() {
 
   resizeCanvas();
   bindEvents();
+  updateRotationUI();
   setStatus("Rendering Active");
   startLoop();
 }

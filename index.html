@@ -123,7 +123,7 @@
             <span class="selection-text" id="selectedNodeLabel">No node selected</span>
             <button type="button" class="selection-clear" id="btnClearSelection" aria-label="Clear selected node" hidden>&times;</button>
           </div>
-          <span class="sector-badge" id="sectorBadge">Orbit I &middot; Ready</span>
+          <span class="sector-badge" id="sectorBadge">Orbit I &middot; 000&deg;</span>
         </div>
 
         <div class="canvas-frame" aria-label="Game viewport">
@@ -146,6 +146,22 @@
           </div>
 
           <div class="dock-actions">
+            <button type="button" class="hud-btn hud-btn-icon" id="btnRotateCCW" aria-label="Rotate planisphere counterclockwise (A or Left Arrow)" title="Rotate CCW (A / ←)">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span>A</span>
+            </button>
+
+            <button type="button" class="hud-btn hud-btn-icon" id="btnRotateCW" aria-label="Rotate planisphere clockwise (D or Right Arrow)" title="Rotate CW (D / →)">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+              <span>D</span>
+            </button>
+
             <button type="button" class="hud-btn" id="btnGuides" aria-pressed="true" aria-label="Toggle celestial guides">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="8" />
@@ -176,7 +192,7 @@
 
     <!-- Footer Status Strip -->
     <footer class="hud-footer">
-      <span class="footer-phase">Phase 06 &middot; Node Selection</span>
+      <span class="footer-phase">Phase 07 &middot; Planisphere Rotation</span>
       <span class="footer-metrics">
         <span class="footer-fps" id="fpsReadout">-- FPS</span>
         <span class="footer-sep" aria-hidden="true">&middot;</span>

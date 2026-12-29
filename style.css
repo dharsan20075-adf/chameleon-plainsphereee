@@ -805,6 +805,7 @@ body.is-paused .status-dot {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .hud-btn {
@@ -831,11 +832,23 @@ body.is-paused .status-dot {
   border-color: color-mix(in srgb, var(--accent-primary) 55%, transparent);
 }
 
-.hud-btn[aria-pressed="true"] {
+.hud-btn[aria-pressed="true"],
+.hud-btn.is-active {
   color: var(--text-primary);
   border-color: color-mix(in srgb, var(--accent-primary) 62%, transparent);
   background: color-mix(in srgb, var(--accent-primary) 16%, rgba(16, 22, 54, 0.85));
   box-shadow: 0 0 14px -5px var(--accent-glow);
+}
+
+.hud-btn-icon {
+  min-width: 48px;
+  justify-content: center;
+  padding: 6px 10px;
+}
+
+.hud-btn-icon span {
+  font-size: 0.68rem;
+  opacity: 0.85;
 }
 
 .spectrum-orb:focus-visible,
