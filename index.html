@@ -118,6 +118,11 @@
             <span class="divider-node"></span>
             <span class="divider-line"></span>
           </div>
+          <div class="selection-readout" id="selectionReadout" role="status" aria-live="polite">
+            <span class="selection-swatch" id="selectedPigmentSwatch" aria-hidden="true"></span>
+            <span class="selection-text" id="selectedNodeLabel">No node selected</span>
+            <button type="button" class="selection-clear" id="btnClearSelection" aria-label="Clear selected node" hidden>&times;</button>
+          </div>
           <span class="sector-badge" id="sectorBadge">Orbit I &middot; Ready</span>
         </div>
 
@@ -171,7 +176,7 @@
 
     <!-- Footer Status Strip -->
     <footer class="hud-footer">
-      <span class="footer-phase">Phase 05 &middot; Pigment Node Objects</span>
+      <span class="footer-phase">Phase 06 &middot; Node Selection</span>
       <span class="footer-metrics">
         <span class="footer-fps" id="fpsReadout">-- FPS</span>
         <span class="footer-sep" aria-hidden="true">&middot;</span>

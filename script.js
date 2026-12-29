@@ -1,11 +1,11 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 05: Pigment Node Objects
+ * Chameleon Plainsphere — Phase 06: Node Selection
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
  * Renders the celestial sky, branching constellations, rotating circular
- * planisphere, central astrolabe mechanism, and reusable PigmentNode objects
- * with distinct high-contrast pigments, shapes, and selection states.
+ * planisphere, central astrolabe mechanism, and interactive PigmentNode
+ * selection with tether highlighting, floating callouts, and HUD pigment readout.
  */
 
 const ACCENTS = {
@@ -556,6 +556,7 @@ const gameState = {
     coreAngle: 0,
     nodes: [],
     selectedNodeId: null,
+    selectionPulse: 0,
     resolvedNodes: [],
   },
 };
@@ -569,6 +570,10 @@ const dom = {
   fpsReadout: null,
   accentName: null,
   sectorBadge: null,
+  selectionReadout: null,
+  selectedPigmentSwatch: null,
+  selectedNodeLabel: null,
+  btnClearSelection: null,
   btnGuides: null,
   btnPause: null,
   pauseLabel: null,
@@ -796,11 +801,48 @@ function getCanvasPointerPosition(event) {
 function findNodeAtPoint(px, py) {
   const { nodes } = gameState.planisphere;
   for (let i = nodes.length - 1; i >= 0; i--) {
-    if (nodes[i].containsPoint(px, py)) {
+    if (nodes[i].containsPoint(px, py, 10)) {
       return nodes[i];
     }
   }
   return null;
+}
+
+function getSelectedNode() {
+  const { nodes, selectedNodeId } = gameState.planisphere;
+  if (!selectedNodeId) return null;
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].id === selectedNodeId) return nodes[i];
+  }
+  return null;
+}
+
+function formatNodeDisplayName(node) {
+  const ringLabel = node.ring === "inner" ? "Inner" : "Outer";
+  const parts = String(node.id).split("-");
+  const num = parts.length > 1 ? parts[1] : "";
+  return num ? `${ringLabel} ${num}` : node.label;
+}
+
+function updateSelectionUI(node) {
+  if (dom.selectionReadout) {
+    dom.selectionReadout.classList.toggle("has-selection", Boolean(node));
+    if (node) {
+      dom.selectionReadout.style.setProperty("--selected-color", node.pigmentData.hex);
+    } else {
+      dom.selectionReadout.style.removeProperty("--selected-color");
+    }
+  }
+
+  if (dom.selectedNodeLabel) {
+    dom.selectedNodeLabel.textContent = node
+      ? `${node.pigmentData.name} · ${formatNodeDisplayName(node)}`
+      : "No node selected";
+  }
+
+  if (dom.btnClearSelection) {
+    dom.btnClearSelection.hidden = !node;
+  }
 }
 
 function selectNode(node) {
@@ -812,11 +854,15 @@ function selectNode(node) {
   if (node) {
     node.select();
     gameState.planisphere.selectedNodeId = node.id;
+    gameState.planisphere.selectionPulse = gameState.paused ? 0 : 1;
     setStatus(`Selected ${node.pigmentData.name}`);
   } else {
     gameState.planisphere.selectedNodeId = null;
+    gameState.planisphere.selectionPulse = 0;
     setStatus(gameState.paused ? "Orbit Paused" : "Rendering Active");
   }
+
+  updateSelectionUI(node);
 }
 
 function handleCanvasPointerMove(event) {
@@ -933,9 +979,12 @@ function updateSimulation(dt) {
     }
   }
 
-  // Always settle active reset ripple smoothly
+  // Always settle active reset and selection pulse ripples smoothly
   if (gameState.pulseRipple > 0) {
     gameState.pulseRipple = Math.max(0, gameState.pulseRipple - dt * 1.15);
+  }
+  if (gameState.planisphere.selectionPulse > 0) {
+    gameState.planisphere.selectionPulse = Math.max(0, gameState.planisphere.selectionPulse - dt * 1.85);
   }
 }
 
@@ -1304,11 +1353,32 @@ function drawPlanisphere(ctx, width, height, accent, time) {
   drawOrbitTrack(ctx, cx, cy, outerR, outerAngle, accent.primaryRgb, accent.secondaryRgb, 3.2);
   drawOrbitTrack(ctx, cx, cy, innerR, innerAngle, accent.secondaryRgb, accent.tertiaryRgb, 2.6);
 
+  // 5b. Active selection tether filament linking selected node to core
+  const selectedNode = getSelectedNode();
+  if (selectedNode) {
+    drawSelectionTether(ctx, cx, cy, selectedNode, time);
+  }
+
   // 6. Configurable ring nodes
   drawPlanisphereNodes(ctx, nodes, time);
 
-  // 7. Central interlocking astrolabe mechanism
-  drawCentralMechanism(ctx, cx, cy, coreR, coreAngle, accent, time);
+  // 7. Central interlocking astrolabe mechanism (resonates with selected pigment)
+  const coreAccent = selectedNode
+    ? {
+        primary: selectedNode.pigmentData.hex,
+        secondary: accent.secondary,
+        tertiary: accent.tertiary,
+        primaryRgb: selectedNode.pigmentData.rgb,
+        secondaryRgb: accent.secondaryRgb,
+        tertiaryRgb: accent.tertiaryRgb,
+      }
+    : accent;
+  drawCentralMechanism(ctx, cx, cy, coreR, coreAngle, coreAccent, time);
+
+  // 7b. Floating pigment callout tag beside the selected node
+  if (selectedNode) {
+    drawSelectionCallout(ctx, selectedNode, width, height);
+  }
 
   // 8. Subtle caption below the planisphere if vertical margin allows
   const bottomSpace = height - (cy + bezelR);
@@ -1474,6 +1544,108 @@ function drawOrbitTrack(ctx, cx, cy, radius, angle, primaryRgb, secondaryRgb, li
     ctx.stroke();
   }
 
+  ctx.restore();
+}
+
+function drawSelectionTether(ctx, cx, cy, node, time) {
+  const pigment = node.pigmentData;
+  const pulse = 0.65 + 0.35 * Math.sin(time * 3.6);
+
+  ctx.save();
+  // Soft outer beam glow
+  const beam = ctx.createLinearGradient(cx, cy, node.x, node.y);
+  beam.addColorStop(0, `rgba(${pigment.rgb}, 0.12)`);
+  beam.addColorStop(0.55, `rgba(${pigment.rgb}, ${(0.42 * pulse).toFixed(3)})`);
+  beam.addColorStop(1, `rgba(${pigment.rgb}, 0.85)`);
+
+  ctx.strokeStyle = beam;
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(node.x, node.y);
+  ctx.stroke();
+
+  // Crisp inner starlight thread
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.55 * pulse).toFixed(3)})`;
+  ctx.lineWidth = 1.1;
+  ctx.setLineDash([5, 5]);
+  ctx.lineDashOffset = -time * 24;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(node.x, node.y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Expanding click-confirmation ripple around the selected node
+  if (gameState.planisphere.selectionPulse > 0) {
+    const t = 1 - gameState.planisphere.selectionPulse;
+    const rippleR = node.radius + 8 + t * 28;
+    ctx.strokeStyle = `rgba(${pigment.rgb}, ${(gameState.planisphere.selectionPulse * 0.78).toFixed(3)})`;
+    ctx.lineWidth = 2.2 * gameState.planisphere.selectionPulse;
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, rippleR, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSelectionCallout(ctx, node, width, height) {
+  const pigment = node.pigmentData;
+  const label = pigment.name.toUpperCase();
+
+  ctx.save();
+  ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+  const textW = ctx.measureText(label).width;
+  const pillW = textW + 26;
+  const pillH = 21;
+  const offset = node.radius + 22;
+
+  // Prefer placing tag above the node; flip below if near the top edge
+  let tagX = node.x;
+  let tagY = node.y - offset;
+  if (tagY - pillH * 0.5 < 8) {
+    tagY = node.y + offset;
+  }
+
+  const minX = pillW * 0.5 + 8;
+  const maxX = width - pillW * 0.5 - 8;
+  tagX = Math.max(minX, Math.min(maxX, tagX));
+  tagY = Math.max(pillH * 0.5 + 8, Math.min(height - pillH * 0.5 - 8, tagY));
+
+  const x = tagX - pillW * 0.5;
+  const y = tagY - pillH * 0.5;
+  const r = pillH * 0.5;
+
+  // Rounded pill path
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + pillW - r, y);
+  ctx.arc(x + pillW - r, y + r, r, -Math.PI * 0.5, Math.PI * 0.5);
+  ctx.lineTo(x + r, y + pillH);
+  ctx.arc(x + r, y + r, r, Math.PI * 0.5, Math.PI * 1.5);
+  ctx.closePath();
+
+  ctx.fillStyle = "rgba(7, 10, 30, 0.9)";
+  ctx.fill();
+  ctx.strokeStyle = pigment.hex;
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  // Pigment swatch dot
+  ctx.fillStyle = pigment.hex;
+  ctx.shadowColor = pigment.hex;
+  ctx.shadowBlur = 6;
+  ctx.beginPath();
+  ctx.arc(x + 11, tagY, 3.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Label text
+  ctx.fillStyle = "#f1f5ff";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, x + 20, tagY + 0.5);
   ctx.restore();
 }
 
@@ -1754,6 +1926,8 @@ function resetView() {
   gameState.planisphere.coreAngle = 0;
   gameState.planisphere.nodes = createPlanisphereNodes(PLANISPHERE_CONFIG.nodes);
   gameState.planisphere.selectedNodeId = null;
+  gameState.planisphere.selectionPulse = 0;
+  updateSelectionUI(null);
   if (dom.canvas) {
     dom.canvas.style.cursor = "default";
   }
@@ -1800,6 +1974,19 @@ function bindEvents() {
   if (dom.btnReset) {
     dom.btnReset.addEventListener("click", resetView);
   }
+  if (dom.btnClearSelection) {
+    dom.btnClearSelection.addEventListener("click", () => {
+      selectNode(null);
+      renderFrame();
+    });
+  }
+
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && gameState.planisphere.selectedNodeId !== null) {
+      selectNode(null);
+      renderFrame();
+    }
+  });
 
   const handleMotionChange = (event) => {
     gameState.prefersReducedMotion = event.matches;
@@ -1819,6 +2006,10 @@ function init() {
   dom.fpsReadout = document.getElementById("fpsReadout");
   dom.accentName = document.getElementById("accentName");
   dom.sectorBadge = document.getElementById("sectorBadge");
+  dom.selectionReadout = document.getElementById("selectionReadout");
+  dom.selectedPigmentSwatch = document.getElementById("selectedPigmentSwatch");
+  dom.selectedNodeLabel = document.getElementById("selectedNodeLabel");
+  dom.btnClearSelection = document.getElementById("btnClearSelection");
   dom.btnGuides = document.getElementById("btnGuides");
   dom.btnPause = document.getElementById("btnPause");
   dom.pauseLabel = document.getElementById("pauseLabel");
