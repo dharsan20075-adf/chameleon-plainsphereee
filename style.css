@@ -520,6 +520,10 @@ body.is-exhausted .status-dot {
   line-height: 1.1;
 }
 
+.hud-value.is-low {
+  color: #fb7185;
+}
+
 .hud-sub {
   font-size: 0.72rem;
   color: var(--text-secondary);

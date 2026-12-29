@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 13: Constellation Confirmation
+ * Chameleon Plainsphere — Phase 14: Hidden Constellation
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
  * Features target constellation blueprints displayed beside the planisphere
  * with live ring-angle alignment checking alongside rotation, selection,
@@ -518,25 +518,23 @@ const PLANISPHERE_CONFIG = {
  */
 const TARGET_CONSTELLATIONS = [
   {
-    id: "nebula-gate",
+    id: "hidden-constellation",
     sector: "01",
-    name: "Nebula Gate",
+    name: "The Hidden Constellation",
+    maxEnergy: 60,
+    timeLimitSeconds: 120,
+    nodeIds: ["outer-1", "outer-3", "outer-5", "outer-7"],
     requirements: [
-      { ring: "outer", angleDeg: 0, pigment: "amber" },
-      { ring: "outer", angleDeg: 90, pigment: "azure" },
+      { ring: "outer", angleDeg: 0, pigment: "azure" },
+      { ring: "outer", angleDeg: 90, pigment: "amethyst" },
       { ring: "outer", angleDeg: 180, pigment: "emerald" },
       { ring: "outer", angleDeg: 270, pigment: "ruby" },
-      { ring: "inner", angleDeg: 0, pigment: "magenta" },
-      { ring: "inner", angleDeg: 180, pigment: "amethyst" },
     ],
     edges: [
       [0, 1],
       [1, 2],
       [2, 3],
       [3, 0],
-      [0, 4],
-      [2, 5],
-      [4, 5],
     ],
   },
   {
@@ -629,7 +627,8 @@ const CONFIG = {
   shootingStarInterval: [3.8, 8.2],
   fpsSampleWindow: 0.45, // seconds between UI FPS readout updates
   dragThresholdPx: 7, // pointer travel required before click becomes drag-swap
-  maxEnergy: 20, // energy points available per attempt
+  maxEnergy: 20, // energy points available for patterns without a level override
+  levelDurationSeconds: 120,
   targetAngleToleranceDeg: 14, // angular tolerance when checking target alignment
   colors: {
     skyTop: "#0c1233",
@@ -658,7 +657,8 @@ const gameState = {
   accentKey: "aurora",
   score: 0,
   moves: 0,
-  energy: CONFIG.maxEnergy,
+  energy: TARGET_CONSTELLATIONS[0].maxEnergy || CONFIG.maxEnergy,
+  timerRemaining: TARGET_CONSTELLATIONS[0].timeLimitSeconds || CONFIG.levelDurationSeconds,
   energyExhausted: false,
   holdRotationAccum: 0,
   targetIndex: 0,
@@ -707,6 +707,7 @@ const dom = {
   statusText: null,
   viewportReadout: null,
   fpsReadout: null,
+  hudTimer: null,
   hudScore: null,
   hudMoves: null,
   hudEnergy: null,
@@ -895,6 +896,21 @@ function resizeCanvas() {
 
 function getCurrentTarget() {
   return TARGET_CONSTELLATIONS[gameState.targetIndex] || TARGET_CONSTELLATIONS[0];
+}
+
+function getCurrentLevelEnergy() {
+  return getCurrentTarget().maxEnergy || CONFIG.maxEnergy;
+}
+
+function getCurrentLevelDuration() {
+  return getCurrentTarget().timeLimitSeconds || CONFIG.levelDurationSeconds;
+}
+
+function getCurrentNodeConfigs() {
+  const nodeIds = getCurrentTarget().nodeIds;
+  if (!nodeIds) return PLANISPHERE_CONFIG.nodes;
+  const requiredNodeIds = new Set(nodeIds);
+  return PLANISPHERE_CONFIG.nodes.filter((node) => requiredNodeIds.has(node.id));
 }
 
 function angularDistanceDeg(a, b) {
@@ -1150,8 +1166,21 @@ function renderTargetPanel() {
 function cycleTargetPattern(direction) {
   const count = TARGET_CONSTELLATIONS.length;
   gameState.targetIndex = (gameState.targetIndex + direction + count) % count;
+  gameState.planisphere.nodes = createPlanisphereNodes(getCurrentNodeConfigs());
+  gameState.planisphere.selectedNodeId = null;
+  resetDragState();
+  clearRotationInputs();
+  if (gameState.width > 0 && gameState.height > 0) {
+    resolvePlanisphereNodes(gameState.width, gameState.height);
+  }
+  gameState.energy = getCurrentLevelEnergy();
+  gameState.energyExhausted = false;
+  gameState.timerRemaining = getCurrentLevelDuration();
+  updateTimerUI();
+  updateEnergyUI();
+  updateSelectionUI(null);
   clearConfirmationFeedback();
-  renderTargetPanel();
+  renderFrame();
   setStatus(`Target: ${getCurrentTarget().name}`);
 }
 
@@ -1198,7 +1227,7 @@ function resolvePlanisphereNodes(width, height) {
   const { planisphere } = gameState;
 
   if (!planisphere.nodes || planisphere.nodes.length === 0) {
-    planisphere.nodes = createPlanisphereNodes(PLANISPHERE_CONFIG.nodes);
+    planisphere.nodes = createPlanisphereNodes(getCurrentNodeConfigs());
   }
 
   const baseNodeR = Math.max(8, Math.min(14.5, metrics.bezelR * 0.064));
@@ -1291,6 +1320,15 @@ function updateScoreUI() {
   dom.hudScore.textContent = scoreText;
 }
 
+function updateTimerUI() {
+  if (!dom.hudTimer) return;
+  const remaining = Math.ceil(gameState.timerRemaining);
+  const minutes = Math.floor(remaining / 60);
+  const seconds = remaining % 60;
+  dom.hudTimer.textContent = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  dom.hudTimer.classList.toggle("is-low", remaining <= 30);
+}
+
 function setConfirmationFeedback(message, result) {
   if (!dom.confirmationFeedback) return;
   dom.confirmationFeedback.textContent = message;
@@ -1318,7 +1356,7 @@ function confirmTarget() {
 
 function updateEnergyUI() {
   const { energy, energyExhausted } = gameState;
-  const max = CONFIG.maxEnergy;
+  const max = getCurrentLevelEnergy();
   const pct = Math.max(0, Math.min(100, (energy / max) * 100));
   const level = pct <= 20 ? "low" : pct <= 40 ? "warn" : "high";
 
@@ -1753,6 +1791,14 @@ function clearRotationInputs() {
 }
 
 function updateSimulation(dt) {
+  if (gameState.timerRemaining > 0) {
+    gameState.timerRemaining = Math.max(0, gameState.timerRemaining - dt);
+    updateTimerUI();
+    if (gameState.timerRemaining === 0) {
+      setStatus("Time Expired");
+    }
+  }
+
   // Smooth continuous player rotation spends 1 energy per 45 deg crossed
   const rotDir = getActiveRotationDirection();
   if (rotDir !== 0 && !gameState.energyExhausted) {
@@ -2913,12 +2959,13 @@ function resetView() {
   gameState.planisphere.outerAngle = 0;
   gameState.planisphere.innerAngle = 0;
   gameState.planisphere.coreAngle = 0;
-  gameState.planisphere.nodes = createPlanisphereNodes(PLANISPHERE_CONFIG.nodes);
+  gameState.planisphere.nodes = createPlanisphereNodes(getCurrentNodeConfigs());
   gameState.planisphere.selectedNodeId = null;
   gameState.planisphere.selectionPulse = 0;
   gameState.score = 0;
   gameState.moves = 0;
-  gameState.energy = CONFIG.maxEnergy;
+  gameState.energy = getCurrentLevelEnergy();
+  gameState.timerRemaining = getCurrentLevelDuration();
   gameState.energyExhausted = false;
   gameState.holdRotationAccum = 0;
   gameState.swapEffects = [];
@@ -2927,6 +2974,7 @@ function resetView() {
   resolvePlanisphereNodes(gameState.width, gameState.height);
   updateMovesUI();
   updateScoreUI();
+  updateTimerUI();
   updateEnergyUI();
   clearConfirmationFeedback();
   updateSelectionUI(null);
@@ -3165,6 +3213,7 @@ function init() {
   dom.statusText = document.getElementById("statusText");
   dom.viewportReadout = document.getElementById("viewportReadout");
   dom.fpsReadout = document.getElementById("fpsReadout");
+  dom.hudTimer = document.getElementById("hudTimer");
   dom.hudScore = document.getElementById("hudScore");
   dom.hudMoves = document.getElementById("hudMoves");
   dom.hudEnergy = document.getElementById("hudEnergy");
@@ -3216,6 +3265,7 @@ function init() {
   resizeCanvas();
   bindEvents();
   updateScoreUI();
+  updateTimerUI();
   updateMovesUI();
   updateEnergyUI();
   updateSelectionUI(null);
