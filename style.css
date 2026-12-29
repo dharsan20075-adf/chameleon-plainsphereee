@@ -788,6 +788,21 @@ body.is-paused .status-dot {
   flex-shrink: 0;
 }
 
+.footer-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.footer-fps {
+  color: var(--text-muted);
+}
+
+.footer-sep {
+  opacity: 0.45;
+}
+
 .footer-readout {
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
