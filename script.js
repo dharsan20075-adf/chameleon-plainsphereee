@@ -1,12 +1,11 @@
 "use strict";
 
 /**
- * Chameleon Plainsphere — Phase 03: Canvas Rendering
+ * Chameleon Plainsphere — Phase 04: Planisphere Structure
  * Layered HTML5 Canvas rendering system powered by requestAnimationFrame.
- * Features a deep celestial sky with a subtle Milky Way stardust band,
- * drifting nebula clouds, multi-depth parallax stars, floating cosmic dust,
- * branching decorative constellations with animated starlight tracers,
- * astrolabe orbital guides, shooting stars, and the Chameleon Plainsphere core.
+ * Renders the celestial sky, branching constellations, and a rotating
+ * circular planisphere with configurable ring/node positions and an
+ * interlocking central astrolabe mechanism.
  */
 
 const ACCENTS = {
@@ -170,6 +169,52 @@ const CONSTELLATION_BLUEPRINTS = [
   },
 ];
 
+const NODE_TONES = {
+  cyan: { hex: "#38bdf8", rgb: "56, 189, 248" },
+  violet: { hex: "#a78bfa", rgb: "167, 139, 250" },
+  rose: { hex: "#f472b6", rgb: "244, 114, 182" },
+  gold: { hex: "#fbbf24", rgb: "251, 191, 36" },
+  emerald: { hex: "#34d399", rgb: "52, 211, 153" },
+};
+
+const ROMAN_NUMERALS = ["XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
+
+/**
+ * Configurable circular planisphere structure.
+ * Ring radii are ratios relative to the computed planisphere bezel radius.
+ * Nodes declare their ring, angular offset in degrees, visual kind, and tone.
+ */
+const PLANISPHERE_CONFIG = {
+  sizeRatio: 0.42,
+  minRadius: 96,
+  maxRadius: 270,
+  bezelTicks: 72,
+  escapementTeeth: 16,
+  rings: {
+    bezel: { radiusRatio: 1.0, rotationSpeed: 0.018 },
+    outer: { radiusRatio: 0.8, rotationSpeed: 0.13 },
+    inner: { radiusRatio: 0.5, rotationSpeed: -0.21 },
+    core: { radiusRatio: 0.25, rotationSpeed: 0.34 },
+  },
+  nodes: [
+    // Outer orbit ring (8 configurable nodes)
+    { id: "outer-1", ring: "outer", angleDeg: 0, kind: "anchor", tone: "cyan", scale: 1.15 },
+    { id: "outer-2", ring: "outer", angleDeg: 45, kind: "star", tone: "gold", scale: 0.96 },
+    { id: "outer-3", ring: "outer", angleDeg: 90, kind: "orb", tone: "violet", scale: 1.04 },
+    { id: "outer-4", ring: "outer", angleDeg: 135, kind: "prism", tone: "rose", scale: 0.96 },
+    { id: "outer-5", ring: "outer", angleDeg: 180, kind: "anchor", tone: "emerald", scale: 1.15 },
+    { id: "outer-6", ring: "outer", angleDeg: 225, kind: "star", tone: "cyan", scale: 0.96 },
+    { id: "outer-7", ring: "outer", angleDeg: 270, kind: "orb", tone: "gold", scale: 1.04 },
+    { id: "outer-8", ring: "outer", angleDeg: 315, kind: "prism", tone: "violet", scale: 0.96 },
+
+    // Inner orbit ring (4 configurable nodes linked to the central mechanism)
+    { id: "inner-1", ring: "inner", angleDeg: 0, kind: "prism", tone: "rose", scale: 1.08 },
+    { id: "inner-2", ring: "inner", angleDeg: 90, kind: "star", tone: "emerald", scale: 1.02 },
+    { id: "inner-3", ring: "inner", angleDeg: 180, kind: "prism", tone: "gold", scale: 1.08 },
+    { id: "inner-4", ring: "inner", angleDeg: 270, kind: "star", tone: "cyan", scale: 1.02 },
+  ],
+};
+
 const CONFIG = {
   maxDeltaTime: 0.05,
   baseStarCount: 185,
@@ -211,6 +256,13 @@ const gameState = {
   shootingStars: [],
   nextShootingStarIn: 2.8,
   prefersReducedMotion: reducedMotionQuery.matches,
+  planisphere: {
+    bezelAngle: 0,
+    outerAngle: 0,
+    innerAngle: 0,
+    coreAngle: 0,
+    resolvedNodes: [],
+  },
 };
 
 const dom = {
@@ -397,9 +449,57 @@ function spawnShootingStar() {
   });
 }
 
+function getPlanisphereMetrics(width, height) {
+  const rawR = Math.min(width, height) * PLANISPHERE_CONFIG.sizeRatio;
+  const maxAllowed = Math.max(64, Math.min(width, height) * 0.46);
+  const bezelR = Math.min(maxAllowed, Math.max(PLANISPHERE_CONFIG.minRadius, Math.min(PLANISPHERE_CONFIG.maxRadius, rawR)));
+  return {
+    cx: width * 0.5,
+    cy: height * 0.485,
+    bezelR,
+    outerR: bezelR * PLANISPHERE_CONFIG.rings.outer.radiusRatio,
+    innerR: bezelR * PLANISPHERE_CONFIG.rings.inner.radiusRatio,
+    coreR: bezelR * PLANISPHERE_CONFIG.rings.core.radiusRatio,
+  };
+}
+
+function resolvePlanisphereNodes(width, height) {
+  const metrics = getPlanisphereMetrics(width, height);
+  const { planisphere } = gameState;
+  const baseNodeR = Math.max(6.5, Math.min(12.5, metrics.bezelR * 0.056));
+
+  const resolved = PLANISPHERE_CONFIG.nodes.map((def) => {
+    const isInner = def.ring === "inner";
+    const ringRadius = isInner ? metrics.innerR : metrics.outerR;
+    const ringAngle = isInner ? planisphere.innerAngle : planisphere.outerAngle;
+    const angleRad = (def.angleDeg * Math.PI) / 180 + ringAngle;
+
+    return {
+      id: def.id,
+      ring: def.ring,
+      kind: def.kind,
+      tone: NODE_TONES[def.tone] || NODE_TONES.cyan,
+      angleRad,
+      radius: baseNodeR * (def.scale || 1),
+      x: metrics.cx + Math.cos(angleRad) * ringRadius,
+      y: metrics.cy + Math.sin(angleRad) * ringRadius,
+    };
+  });
+
+  planisphere.resolvedNodes = resolved;
+  return { metrics, nodes: resolved };
+}
+
 function updateSimulation(dt) {
   if (!gameState.prefersReducedMotion) {
     gameState.time += dt;
+
+    // Advance rotating planisphere rings
+    const { rings } = PLANISPHERE_CONFIG;
+    gameState.planisphere.bezelAngle += rings.bezel.rotationSpeed * dt;
+    gameState.planisphere.outerAngle += rings.outer.rotationSpeed * dt;
+    gameState.planisphere.innerAngle += rings.inner.rotationSpeed * dt;
+    gameState.planisphere.coreAngle += rings.core.rotationSpeed * dt;
 
     const { width, height } = gameState;
 
@@ -652,7 +752,7 @@ function drawConstellations(ctx, width, accent, time) {
 function drawAstrolabeGuides(ctx, width, height, accent, time) {
   const cx = width * 0.5;
   const cy = height * 0.5;
-  const outerR = Math.min(width, height) * 0.43;
+  const outerR = Math.min(width, height) * 0.455;
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -762,106 +862,371 @@ function drawResetRipple(ctx, width, height, accent) {
   ctx.restore();
 }
 
-function drawPlainsphereEmblem(ctx, width, height, accent, time) {
-  const cx = width * 0.5;
-  const cy = height * 0.49;
-  const baseRadius = Math.max(54, Math.min(width, height) * 0.21);
-  const pulse = Math.sin(time * 1.55) * 3.5;
-  const radius = baseRadius + pulse;
+function drawPlanisphere(ctx, width, height, accent, time) {
+  const { metrics, nodes } = resolvePlanisphereNodes(width, height);
+  const { cx, cy, bezelR, outerR, innerR, coreR } = metrics;
+  const { bezelAngle, outerAngle, innerAngle, coreAngle } = gameState.planisphere;
 
-  // Outer celestial halo
-  const halo = ctx.createRadialGradient(cx, cy, radius * 0.6, cx, cy, radius * 1.65);
-  halo.addColorStop(0, `rgba(${accent.primaryRgb}, 0.24)`);
+  // 1. Ambient outer halo behind the planisphere disc
+  const halo = ctx.createRadialGradient(cx, cy, bezelR * 0.45, cx, cy, bezelR * 1.38);
+  halo.addColorStop(0, `rgba(${accent.primaryRgb}, 0.17)`);
   halo.addColorStop(0.55, `rgba(${accent.secondaryRgb}, 0.08)`);
   halo.addColorStop(1, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(cx, cy, radius * 1.65, 0, Math.PI * 2);
+  ctx.arc(cx, cy, bezelR * 1.38, 0, Math.PI * 2);
   ctx.fill();
 
-  // Sphere iridescent body
-  const fill = ctx.createRadialGradient(
-    cx - radius * 0.3,
-    cy - radius * 0.32,
-    radius * 0.08,
-    cx,
-    cy,
-    radius
-  );
-  fill.addColorStop(0, `rgba(${accent.primaryRgb}, 0.38)`);
-  fill.addColorStop(0.52, `rgba(${accent.secondaryRgb}, 0.22)`);
-  fill.addColorStop(0.85, `rgba(${accent.tertiaryRgb}, 0.14)`);
-  fill.addColorStop(1, "rgba(7, 10, 29, 0.25)");
-
+  // 2. Frosted translucent celestial dial interior
+  const dialFill = ctx.createRadialGradient(cx, cy - bezelR * 0.18, coreR * 0.4, cx, cy, bezelR);
+  dialFill.addColorStop(0, `rgba(${accent.primaryRgb}, 0.14)`);
+  dialFill.addColorStop(0.45, "rgba(15, 20, 52, 0.48)");
+  dialFill.addColorStop(0.88, "rgba(7, 10, 29, 0.7)");
+  dialFill.addColorStop(1, "rgba(5, 7, 22, 0.82)");
+  ctx.fillStyle = dialFill;
   ctx.beginPath();
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.fillStyle = fill;
+  ctx.arc(cx, cy, bezelR, 0, Math.PI * 2);
   ctx.fill();
 
-  // Glowing sphere rim
-  const rimGrad = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
-  rimGrad.addColorStop(0, accent.primary);
-  rimGrad.addColorStop(0.5, accent.secondary);
-  rimGrad.addColorStop(1, accent.tertiary);
-
-  ctx.strokeStyle = rimGrad;
-  ctx.lineWidth = 1.6;
-  ctx.globalAlpha = 0.72;
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-
-  // Dual tilted orbital rings + orbiting moon beads
-  drawOrbitRing(ctx, cx, cy, radius * 1.28, radius * 0.34, -0.34 + time * 0.08, accent.primaryRgb, time * 0.65, accent.primary);
-  drawOrbitRing(ctx, cx, cy, radius * 1.18, radius * 0.42, 0.56 - time * 0.06, accent.secondaryRgb, -time * 0.48 + 2.1, accent.tertiary);
-
-  // Subtle 4-point crown star above title
-  const starY = cy - Math.max(24, baseRadius * 0.38);
-  drawSparkStar(ctx, cx, starY, 6 + Math.sin(time * 2.4) * 1.1, "rgba(254, 240, 138, 0.92)");
-
-  // Typography centered within the plainsphere
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-
-  const titleSize = Math.max(15, Math.min(26, Math.round(baseRadius * 0.24)));
-  ctx.font = `700 ${titleSize}px "Segoe UI", system-ui, sans-serif`;
-  ctx.fillStyle = CONFIG.colors.title;
-  ctx.shadowColor = `rgba(${accent.primaryRgb}, 0.45)`;
-  ctx.shadowBlur = 16;
-  ctx.fillText("CHAMELEON PLAINSPHERE", cx, cy + 2, width - 32);
-  ctx.shadowBlur = 0;
-
-  const subSize = Math.max(10, Math.min(13, Math.round(baseRadius * 0.115)));
-  ctx.font = `500 ${subSize}px "Segoe UI", system-ui, sans-serif`;
-  ctx.fillStyle = CONFIG.colors.subtitle;
-  ctx.fillText("Celestial canvas rendering active", cx, cy + titleSize * 1.1, width - 32);
-}
-
-function drawOrbitRing(ctx, cx, cy, rx, ry, rotation, ringRgb, moonAngle, moonColor) {
+  // Subtle engraved ecliptic & meridian arcs inside the dial
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.rotate(rotation);
-
-  ctx.strokeStyle = `rgba(${ringRgb}, 0.42)`;
-  ctx.lineWidth = 1.25;
+  ctx.rotate(bezelAngle * 0.8);
+  ctx.strokeStyle = "rgba(196, 212, 255, 0.09)";
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, outerR * 0.98, outerR * 0.56, 0.35, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(0, 0, outerR * 0.98, outerR * 0.56, -0.35, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. Surrounding outer graduated bezel structure
+  drawPlanisphereBezel(ctx, cx, cy, bezelR, bezelAngle, accent);
+
+  // 4. Radial structural spokes linking core, inner ring, and outer ring
+  drawPlanisphereSpokes(ctx, cx, cy, outerR, innerR, coreR, outerAngle, innerAngle, accent);
+
+  // 5. Outer and inner circular orbital tracks
+  drawOrbitTrack(ctx, cx, cy, outerR, outerAngle, accent.primaryRgb, accent.secondaryRgb, 3.2);
+  drawOrbitTrack(ctx, cx, cy, innerR, innerAngle, accent.secondaryRgb, accent.tertiaryRgb, 2.6);
+
+  // 6. Configurable ring nodes
+  drawPlanisphereNodes(ctx, nodes, time);
+
+  // 7. Central interlocking astrolabe mechanism
+  drawCentralMechanism(ctx, cx, cy, coreR, coreAngle, accent, time);
+
+  // 8. Subtle caption below the planisphere if vertical margin allows
+  const bottomSpace = height - (cy + bezelR);
+  if (bottomSpace >= 22) {
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = "rgba(198, 212, 248, 0.62)";
+    ctx.fillText("CHAMELEON PLAINSPHERE", cx, cy + bezelR + Math.min(18, bottomSpace * 0.54));
+    ctx.restore();
+  }
+}
+
+function drawPlanisphereBezel(ctx, cx, cy, bezelR, angle, accent) {
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Outer prismatic bevel ring
+  const rimGrad = ctx.createLinearGradient(-bezelR, -bezelR, bezelR, bezelR);
+  rimGrad.addColorStop(0, `rgba(${accent.primaryRgb}, 0.85)`);
+  rimGrad.addColorStop(0.5, `rgba(${accent.secondaryRgb}, 0.65)`);
+  rimGrad.addColorStop(1, `rgba(${accent.tertiaryRgb}, 0.82)`);
+
+  ctx.strokeStyle = rimGrad;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, bezelR, 0, Math.PI * 2);
   ctx.stroke();
 
-  const mx = Math.cos(moonAngle) * rx;
-  const my = Math.sin(moonAngle) * ry;
-
-  ctx.fillStyle = moonColor;
-  ctx.shadowColor = moonColor;
-  ctx.shadowBlur = 10;
+  // Secondary recessed rim groove
+  ctx.strokeStyle = "rgba(190, 206, 255, 0.22)";
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.arc(mx, my, 3.2, 0, Math.PI * 2);
+  ctx.arc(0, 0, bezelR * 0.915, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Graduated tick marks rotating gently with the bezel
+  ctx.save();
+  ctx.rotate(angle);
+  const ticks = PLANISPHERE_CONFIG.bezelTicks;
+  for (let i = 0; i < ticks; i++) {
+    const a = (i / ticks) * Math.PI * 2;
+    const isMajor = i % 6 === 0;
+    const isMedium = !isMajor && i % 3 === 0;
+    const len = isMajor ? bezelR * 0.068 : isMedium ? bezelR * 0.044 : bezelR * 0.026;
+    const r0 = bezelR - 2;
+    const r1 = r0 - len;
+
+    ctx.strokeStyle = isMajor
+      ? `rgba(${accent.primaryRgb}, 0.78)`
+      : isMedium
+        ? "rgba(218, 228, 255, 0.42)"
+        : "rgba(186, 202, 245, 0.22)";
+    ctx.lineWidth = isMajor ? 1.5 : 0.9;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
+    ctx.lineTo(Math.cos(a) * r0, Math.sin(a) * r0);
+    ctx.stroke();
+  }
+
+  // Roman numerals marking the 12 celestial hours
+  if (bezelR >= 120) {
+    const fontSize = Math.max(8, Math.min(11, Math.round(bezelR * 0.052)));
+    ctx.font = `600 ${fontSize}px "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(218, 228, 255, 0.56)";
+    const textR = bezelR * 0.865;
+
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 - Math.PI * 0.5;
+      ctx.save();
+      ctx.translate(Math.cos(a) * textR, Math.sin(a) * textR);
+      ctx.rotate(a + Math.PI * 0.5);
+      ctx.fillText(ROMAN_NUMERALS[i], 0, 0);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+
+  // Fixed cardinal compass diamonds outside the bezel
+  const cardinals = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
+  for (let i = 0; i < cardinals.length; i++) {
+    const a = cardinals[i];
+    const px = Math.cos(a) * (bezelR + 2);
+    const py = Math.sin(a) * (bezelR + 2);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(Math.PI * 0.25);
+    ctx.fillStyle = i % 2 === 0 ? accent.primary : accent.secondary;
+    ctx.shadowColor = ctx.fillStyle;
+    ctx.shadowBlur = 8;
+    ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawPlanisphereSpokes(ctx, cx, cy, outerR, innerR, coreR, outerAngle, innerAngle, accent) {
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Outer-to-inner radial bridge struts (4 cardinal struts rotating with outer ring)
+  ctx.save();
+  ctx.rotate(outerAngle);
+  ctx.strokeStyle = `rgba(${accent.primaryRgb}, 0.2)`;
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * (innerR * 1.03), Math.sin(a) * (innerR * 1.03));
+    ctx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Inner-to-core spokes (4 struts rotating with inner ring)
+  ctx.save();
+  ctx.rotate(innerAngle);
+  ctx.strokeStyle = `rgba(${accent.secondaryRgb}, 0.32)`;
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * (coreR * 1.08), Math.sin(a) * (coreR * 1.08));
+    ctx.lineTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawOrbitTrack(ctx, cx, cy, radius, angle, primaryRgb, secondaryRgb, lineWidth) {
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Recessed track channel
+  ctx.strokeStyle = "rgba(8, 12, 34, 0.72)";
+  ctx.lineWidth = lineWidth + 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Glowing orbital track edge
+  ctx.strokeStyle = `rgba(${primaryRgb}, 0.42)`;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Subtle rotating energy arc segments
+  ctx.rotate(angle);
+  ctx.strokeStyle = `rgba(${secondaryRgb}, 0.62)`;
+  ctx.lineWidth = 2.0;
+  ctx.lineCap = "round";
+  for (let i = 0; i < 2; i++) {
+    const start = i * Math.PI + 0.28;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, start, start + 0.62);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawPlanisphereNodes(ctx, nodes, time) {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    const pulse = 0.72 + 0.28 * Math.sin(time * 2.2 + i * 0.9);
+    const r = node.radius;
+
+    ctx.save();
+    ctx.translate(node.x, node.y);
+
+    // Outer recessed socket ring
+    ctx.fillStyle = "rgba(6, 9, 28, 0.88)";
+    ctx.strokeStyle = `rgba(${node.tone.rgb}, ${(0.45 + pulse * 0.25).toFixed(3)})`;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Soft glowing aura
+    const aura = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 2.2);
+    aura.addColorStop(0, `rgba(${node.tone.rgb}, ${(0.48 * pulse).toFixed(3)})`);
+    aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glassy colored orb body
+    const body = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
+    body.addColorStop(0, "#ffffff");
+    body.addColorStop(0.35, node.tone.hex);
+    body.addColorStop(1, `rgba(${node.tone.rgb}, 0.35)`);
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Kind-specific center detail
+    if (node.kind === "star") {
+      drawSparkStar(ctx, 0, 0, r * 0.68, "rgba(255, 255, 255, 0.92)");
+    } else if (node.kind === "prism") {
+      ctx.save();
+      ctx.rotate(Math.PI * 0.25);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      const d = r * 0.56;
+      ctx.fillRect(-d * 0.5, -d * 0.5, d, d);
+      ctx.restore();
+    } else if (node.kind === "anchor") {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.46, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+}
+
+function drawCentralMechanism(ctx, cx, cy, coreR, coreAngle, accent, time) {
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Outer rotating escapement gear ring
+  ctx.save();
+  ctx.rotate(coreAngle);
+  const teeth = PLANISPHERE_CONFIG.escapementTeeth;
+  const toothOuter = coreR * 1.12;
+  const toothInner = coreR * 0.96;
+
+  ctx.fillStyle = "rgba(18, 24, 62, 0.88)";
+  ctx.strokeStyle = `rgba(${accent.primaryRgb}, 0.72)`;
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  for (let i = 0; i < teeth; i++) {
+    const a0 = (i / teeth) * Math.PI * 2;
+    const step = (Math.PI * 2) / teeth;
+    const a1 = a0 + step * 0.22;
+    const a2 = a0 + step * 0.52;
+    const a3 = a0 + step * 0.74;
+    if (i === 0) ctx.moveTo(Math.cos(a0) * toothInner, Math.sin(a0) * toothInner);
+    else ctx.lineTo(Math.cos(a0) * toothInner, Math.sin(a0) * toothInner);
+    ctx.lineTo(Math.cos(a1) * toothOuter, Math.sin(a1) * toothOuter);
+    ctx.lineTo(Math.cos(a2) * toothOuter, Math.sin(a2) * toothOuter);
+    ctx.lineTo(Math.cos(a3) * toothInner, Math.sin(a3) * toothInner);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Counter-rotating inner aperture ring + compass needles
+  ctx.save();
+  ctx.rotate(-coreAngle * 1.35);
+  ctx.strokeStyle = `rgba(${accent.secondaryRgb}, 0.65)`;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, coreR * 0.74, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 4-point celestial compass rose inside hub
+  const needleR = coreR * 0.84;
+  const waistR = coreR * 0.24;
+  ctx.fillStyle = `rgba(${accent.primaryRgb}, 0.52)`;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.78)";
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const r = i % 2 === 0 ? needleR : waistR;
+    if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Glowing iridescent Chameleon Core gem
+  const pulse = 1 + Math.sin(time * 2.2) * 0.06;
+  const gemR = coreR * 0.42 * pulse;
+  const gemGlow = ctx.createRadialGradient(-gemR * 0.25, -gemR * 0.25, gemR * 0.1, 0, 0, gemR * 1.9);
+  gemGlow.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+  gemGlow.addColorStop(0.28, accent.primary);
+  gemGlow.addColorStop(0.58, `rgba(${accent.secondaryRgb}, 0.55)`);
+  gemGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = gemGlow;
+  ctx.beginPath();
+  ctx.arc(0, 0, gemR * 1.9, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = "#ffffff";
-  ctx.shadowBlur = 0;
+  const gemFill = ctx.createRadialGradient(-gemR * 0.28, -gemR * 0.3, gemR * 0.08, 0, 0, gemR);
+  gemFill.addColorStop(0, "#ffffff");
+  gemFill.addColorStop(0.42, accent.primary);
+  gemFill.addColorStop(0.82, accent.secondary);
+  gemFill.addColorStop(1, accent.tertiary);
+  ctx.fillStyle = gemFill;
   ctx.beginPath();
-  ctx.arc(mx, my, 1.3, 0, Math.PI * 2);
+  ctx.arc(0, 0, gemR, 0, Math.PI * 2);
   ctx.fill();
+
+  drawSparkStar(ctx, 0, 0, gemR * 0.72, "rgba(255, 255, 255, 0.92)");
 
   ctx.restore();
 }
@@ -909,7 +1274,7 @@ const RENDER_LAYERS = [
   },
   (ctx) => drawShootingStars(ctx),
   (ctx, state, accent) => drawResetRipple(ctx, state.width, state.height, accent),
-  (ctx, state, accent) => drawPlainsphereEmblem(ctx, state.width, state.height, accent, state.time),
+  (ctx, state, accent) => drawPlanisphere(ctx, state.width, state.height, accent, state.time),
   (ctx, state) => drawVignette(ctx, state.width, state.height),
 ];
 
@@ -1044,6 +1409,10 @@ function resetView() {
   gameState.shootingStars = [];
   gameState.nextShootingStarIn = 2.4;
   gameState.pulseRipple = gameState.paused ? 0 : 1;
+  gameState.planisphere.bezelAngle = 0;
+  gameState.planisphere.outerAngle = 0;
+  gameState.planisphere.innerAngle = 0;
+  gameState.planisphere.coreAngle = 0;
   seedCelestialField(gameState.width, gameState.height);
   setStatus("Starlight Reset");
   renderFrame();
